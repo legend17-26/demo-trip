@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Travel Map - TripPlanner</title>
+    <!-- Core Application Shared Layout Theme Stylesheet -->
+    <link rel="stylesheet" href="css/style.css">
+    <!-- Leaflet.js Mapping Engine Core CSS Stylesheets -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    
+    <style>
+        .map-workspace {
+            display: grid;
+            grid-template-columns: 320px 1fr;
+            margin-top: 80px;
+            height: calc(100vh - 80px);
+            overflow: hidden;
+        }
+
+        .map-sidebar {
+            background: var(--white);
+            border-right: 1px solid #e2e8f0;
+            padding: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.75rem;
+            overflow-y: auto;
+            z-index: 10;
+        }
+
+        .section-title {
+            font-size: 0.95rem;
+            font-weight: 700;
+            color: #1e293b;
+            margin-bottom: 0.75rem;
+        }
+
+        /* Search Form Layout Box */
+        .search-row {
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        .search-row input {
+            flex: 1;
+            padding: 0.6rem 1rem;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            font-family: inherit;
+            outline: none;
+        }
+
+        .btn-go {
+            background: #f97316; /* Matches your Orange 'Go' button */
+            color: var(--white);
+            border: none;
+            padding: 0.6rem 1.2rem;
+            border-radius: 8px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        /* Filter Toggle Button Configuration Grid */
+        .filter-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.5rem;
+        }
+
+        .filter-btn {
+            background: #f1f5f9;
+            color: #334155;
+            border: 1px solid #e2e8f0;
+            padding: 0.6rem;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.35rem;
+            transition: var(--transition-smooth);
+        }
+
+        .filter-btn.active {
+            background: var(--primary);
+            color: var(--white);
+            border-color: var(--primary);
+        }
+
+        /* Discovered Places List Feed */
+        .places-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            border-top: 1px solid #e2e8f0;
+            padding-top: 1rem;
+        }
+
+        .place-item-card {
+            padding: 0.75rem;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+        }
+
+        .place-item-card:hover {
+            background: #f8fafc;
+            border-color: var(--primary);
+        }
+
+        /* Core Map Window Panel Canvas Box */
+        .map-viewport-frame {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background: #cbd5e1; /* Gray placeholder while rendering tiles */
+        }
+
+        #map-rendering-canvas {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Float Trigger Widget Location Button */
+        .floating-location-widget {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 1000;
+            background: var(--primary);
+            color: var(--white);
+            border: none;
+            padding: 0.75rem 1.25rem;
+            border-radius: 8px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: var(--shadow-md);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Integrated Structural Top Navigation Bar Component -->
+    <nav class="navbar">
+        <a href="index.html" class="logo">🧳 Trip<span>Planner</span></a>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="search.html">Destinations</a></li>
+            <li><a href="planner.html">AI Planner</a></li>
+            <li><a href="budget.html">Budget</a></li>
+            <li><a href="recommendations.html">Hotels & Flights</a></li>
+            <li><a href="map.html" class="active">Map</a></li>
+            <li><a href="chatbot.html">AI Chatbot</a></li>
+            <li><a href="profile.html">Profile</a></li>
+        </ul>
+    </nav>
+
+    <!-- Main Workspace Frame Layout Grid Split -->
+    <div class="map-workspace">
+        
+        <!-- Left Structural Controls Section Bar -->
+        <aside class="map-sidebar">
+            
+            <div>
+                <h3 class="section-title">Quick Destination Focus</h3>
+                <form class="search-row" onsubmit="handleMapSearchFocus(event)">
+                    <input type="text" id="map-search-query" placeholder="Enter city name..." required>
+                    <button type="submit" class="btn-go">Go</button>
+                </form>
+            </div>
+
+            <div>
+                <h3 class="section-title">Layer Filter Toggle</h3>
+                <div class="filter-grid">
+                    <button class="filter-btn active" id="layer-all" onclick="toggleMapLayerFilter('all')">👁️ All Items</button>
+                    <button class="filter-btn" id="layer-tourism" onclick="toggleMapLayerFilter('tourism')">📸 Tourism</button>
+                    <button class="filter-btn" id="layer-lodging" onclick="toggleMapLayerFilter('lodging')">🏨 Lodging</button>
+                    <button class="filter-btn" id="layer-dining" onclick="toggleMapLayerFilter('dining')">🍽️ Dining</button>
+                </div>
+            </div>
+
+            <div>
+                <h3 class="section-title" style="margin-bottom: 0.25rem;">Discovered Places</h3>
+                <div class="places-list" id="discovered-places-feed">
+                    <!-- Dynamic point location element blocks populated via JS script -->
+                </div>
+            </div>
+
+        </aside>
+
+        <!-- Right Mapping Dynamic Viewport Rendering Frame Box -->
+        <main class="map-viewport-frame">
+            <!-- Floating Widget Trigger Control Override Button -->
+            <button class="floating-location-widget" onclick="geolocateClientDevice()">🎯 My Location</button>
+            
+            <!-- Map Core Target Element Mounting Point Element Container -->
+            <div id="map-rendering-canvas"></div>
+        </main>
+
+    </div>
+
+    <!-- Leaflet Vector Core Engine Javascript Assets Source Package -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <!-- Wire Up Local Geographic Map Pipeline System Logic Controller File -->
+    <script src="js/map.js"></script>
+</body>
+</html>

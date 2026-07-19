@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Explore Destinations - TripPlanner</title>
+    <!-- Core Application Shared Layout Theme Stylesheet -->
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        .search-workspace {
+            max-width: 1200px;
+            margin: 120px auto 4rem auto;
+            padding: 0 2rem;
+        }
+
+        .search-box-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 600px;
+            margin: 0 auto 2rem auto;
+        }
+
+        #destination-search-bar {
+            width: 100%;
+            padding: 1rem 1.5rem;
+            font-size: 1rem;
+            border-radius: 30px;
+            border: 1px solid #cbd5e1;
+            box-shadow: var(--shadow-sm);
+            outline: none;
+            transition: var(--transition-smooth);
+        }
+
+        #destination-search-bar:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.1);
+        }
+
+        #search-autocomplete-box {
+            position: absolute;
+            width: 100%;
+            background: var(--white);
+            border: 1px solid #e2e8f0;
+            border-radius: 16px;
+            top: 110%;
+            left: 0;
+            display: none;
+            z-index: 1000;
+            box-shadow: var(--shadow-md);
+            overflow: hidden;
+        }
+
+        .autocomplete-row:hover {
+            background-color: #f8fafc;
+            color: var(--primary);
+        }
+
+        /* Regional filter tab element styles */
+        .region-tabs-row {
+            display: flex;
+            justify-content: center;
+            gap: 0.75rem;
+            margin-bottom: 3rem;
+            flex-wrap: wrap;
+        }
+
+        .tab-btn {
+            background: var(--white);
+            border: 1px solid #cbd5e1;
+            padding: 0.6rem 1.2rem;
+            border-radius: 20px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+        }
+
+        .tab-btn:hover, .tab-btn.active {
+            background: var(--primary);
+            color: var(--white);
+            border-color: var(--primary);
+            box-shadow: 0 4px 10px rgba(37, 99, 235, 0.15);
+        }
+
+        /* Destination output grid layout placement */
+        #destinations-cards-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 2rem;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Integrated Structural Top Navigation Bar -->
+    <nav class="navbar">
+        <a href="index.html" class="logo">🧳 Trip<span>Planner</span></a>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="search.html" class="active">Destinations</a></li>
+            <li><a href="planner.html">AI Planner</a></li>
+            <li><a href="budget.html">Budget</a></li>
+            <li><a href="recommendations.html">Hotels & Flights</a></li>
+            <li><a href="map.html">Map</a></li>
+            <li><a href="chatbot.html">AI Chatbot</a></li>
+            <li><a href="profile.html">Profile</a></li>
+        </ul>
+        <div class="nav-auth">
+            <a href="login.html" class="btn-signup" style="padding: 0.5rem 1rem; font-size: 0.85rem;">Sign In</a>
+        </div>
+    </nav>
+
+    <!-- Main Workspace Container -->
+    <div class="search-workspace">
+        
+        <div style="text-align: center; margin-bottom: 2.5rem;">
+            <h1 style="font-size: 2.2rem; color: var(--text-dark); margin-bottom: 0.5rem;">Where to next?</h1>
+            <p style="color: #64748b;">Browse world hubs by region or type a custom destination query.</p>
+        </div>
+
+        <!-- Dynamic Auto-complete Search Element -->
+        <div class="search-box-wrapper">
+            <input type="text" id="destination-search-bar" placeholder="🔍 Search any city, country or airport hub code..." autocomplete="off">
+            <div id="search-autocomplete-box"></div>
+        </div>
+
+        <!-- Regional Navigation Row (Populated dynamically by script) -->
+        <div id="region-tabs-row" class="region-tabs-row"></div>
+
+        <!-- Output Display Grid Canvas Container (Populated dynamically by script) -->
+        <div id="destinations-cards-grid"></div>
+
+    </div>
+
+    <!-- Link your Global Destination selection handler script -->
+    <script src="js/destinations.js"></script>
+</body>
+</html>
