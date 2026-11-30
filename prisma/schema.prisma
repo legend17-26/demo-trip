@@ -1,0 +1,217 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// -----------------------------------------------------------------------------
+// USER & PROFILE MANAGEMENT
+// -----------------------------------------------------------------------------
+
+model Users {
+  id           String   @id @default(uuid())
+  fullName     String
+  username     String   @unique
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  profile           UserProfile?
+  sessions          Sessions[]
+  trips             Trips[]
+  expenses          Expenses[]
+  savedPlaces       SavedPlaces[]
+  chatConversations ChatConversations[]
+
+  @@index([email])
+  @@index([username])
+}
+
+model UserProfile {
+  id                   String   @id @default(uuid())
+  userId               String   @unique
+  profileImage         String   @default("✈️")
+  preferredCurrency    String   @default("USD")
+  travelPreference     String   @default("moderate") // relaxed, moderate, packed
+  preferredTravelStyle String   @default("balanced") // luxury, budget, eco, foodie, etc.
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  user Users @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Sessions {
+  id               String   @id @default(uuid())
+  userId           String
+  sessionTokenHash String   @unique
+  expiresAt        DateTime
+  createdAt        DateTime @default(now())
+  lastActiveAt     DateTime @default(now())
+  userAgent        String?
+  ipAddress        String?
+
+  user Users @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([sessionTokenHash])
+  @@index([expiresAt])
+}
+
+// -----------------------------------------------------------------------------
+// TRIPS & ITINERARY ENTITIES
+// -----------------------------------------------------------------------------
+
+model Trips {
+  id                 String    @id @default(uuid())
+  userId             String
+  tripName           String
+  destination        String
+  country            String
+  startDate          DateTime?
+  endDate            DateTime?
+  numberOfDays       Int       @default(3)
+  numberOfTravellers Int       @default(1)
+  travelType         String    @default("Solo") // Solo, Couple, Family, Friends
+  budgetTier         String    @default("moderate") // budget, moderate, luxury
+  estimatedBudget    Float     @default(0.0)
+  currency           String    @default("USD")
+  status             String    @default("ACTIVE") // DRAFT, ACTIVE, COMPLETED, CANCELLED
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  user     Users      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tripDays TripDays[]
+  budget   Budgets?
+  expenses Expenses[]
+
+  @@index([userId])
+  @@index([destination])
+}
+
+model TripDays {
+  id          String    @id @default(uuid())
+  tripId      String
+  dayNumber   Int
+  date        DateTime?
+  title       String
+  description String?
+
+  trip       Trips        @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  activities Activities[]
+
+  @@unique([tripId, dayNumber])
+  @@index([tripId])
+}
+
+model Activities {
+  id            String  @id @default(uuid())
+  tripDayId     String
+  activityName  String
+  description   String?
+  location      String?
+  estimatedCost Float   @default(0.0)
+  currency      String  @default("USD")
+  startTime     String?
+  endTime       String?
+  category      String  @default("sight") // sight, tourism, lodging, dining, transit
+
+  tripDay TripDays @relation(fields: [tripDayId], references: [id], onDelete: Cascade)
+
+  @@index([tripDayId])
+}
+
+// -----------------------------------------------------------------------------
+// BUDGET & EXPENSE TRACKING
+// -----------------------------------------------------------------------------
+
+model Budgets {
+  id                 String @id @default(uuid())
+  tripId             String @unique
+  accommodationCost  Float  @default(0.0)
+  flightCost         Float  @default(0.0)
+  foodCost           Float  @default(0.0)
+  transportCost      Float  @default(0.0)
+  activitiesCost     Float  @default(0.0)
+  shoppingCost       Float  @default(0.0)
+  miscellaneousCost  Float  @default(0.0)
+  totalEstimatedCost Float  @default(0.0)
+  currency           String @default("USD")
+
+  trip Trips @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+}
+
+model Expenses {
+  id          String   @id @default(uuid())
+  userId      String
+  tripId      String
+  category    String // hotel, flight, food, transport, shopping, extra
+  description String
+  amount      Float
+  currency    String   @default("USD")
+  expenseDate DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  user Users @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trip Trips @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tripId])
+}
+
+// -----------------------------------------------------------------------------
+// SAVED PLACES & BOOKMARKS
+// -----------------------------------------------------------------------------
+
+model SavedPlaces {
+  id        String   @id @default(uuid())
+  userId    String
+  placeName String
+  location  String
+  country   String
+  latitude  Float
+  longitude Float
+  category  String // tourism, lodging, dining, sight
+  createdAt DateTime @default(now())
+
+  user Users @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// -----------------------------------------------------------------------------
+// CHAT CONVERSATIONS & MESSAGES
+// -----------------------------------------------------------------------------
+
+model ChatConversations {
+  id        String   @id @default(uuid())
+  userId    String?
+  title     String   @default("Travel Planning Conversation")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     Users?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages ChatMessages[]
+
+  @@index([userId])
+}
+
+model ChatMessages {
+  id             String   @id @default(uuid())
+  conversationId String
+  role           String // user, assistant, system
+  content        String
+  createdAt      DateTime @default(now())
+
+  conversation ChatConversations @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+}

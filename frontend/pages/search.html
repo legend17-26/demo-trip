@@ -1,0 +1,2141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Worldwide Destination Explorer — TripPlanner</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <style>
+        /* Destinations Hero Section & Animated Travel Background Slideshow */
+        .dest-hero {
+            position: relative;
+            margin-top: var(--nav-height);
+            min-height: clamp(380px, 48vh, 460px);
+            padding: 3.5rem 0 4.25rem;
+            background-color: #0b2545;
+            color: var(--white);
+            text-align: center;
+            overflow-x: clip;
+            overflow-y: visible;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .dest-hero-slideshow {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            z-index: 0;
+            pointer-events: none;
+        }
+
+        .dest-hero-slide {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            visibility: hidden;
+            transform: translate3d(100%, 0, 0);
+            transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.25s ease, visibility 1.25s;
+            will-change: transform, opacity;
+        }
+
+        .dest-hero-slide.is-active {
+            opacity: 1;
+            visibility: visible;
+            transform: translate3d(0, 0, 0);
+            z-index: 2;
+        }
+
+        .dest-hero-slide.is-leaving-left {
+            opacity: 0;
+            visibility: visible;
+            transform: translate3d(-100%, 0, 0);
+            z-index: 1;
+            transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.25s ease;
+        }
+
+        .dest-hero-slide.is-leaving-right {
+            opacity: 0;
+            visibility: visible;
+            transform: translate3d(100%, 0, 0);
+            z-index: 1;
+            transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.25s ease;
+        }
+
+        /* Subtle Ken Burns Zoom & Pan Effect */
+        .dest-hero-slide-bg {
+            position: absolute;
+            inset: -4%;
+            width: 108%;
+            height: 108%;
+            background-size: cover;
+            background-position: center center;
+            background-repeat: no-repeat;
+            transform: scale(1.0) translate3d(0, 0, 0);
+            transition: transform 6.5s cubic-bezier(0.25, 0.1, 0.25, 1);
+            will-change: transform;
+        }
+
+        .dest-hero-slide.is-active .dest-hero-slide-bg {
+            transform: scale(1.08) translate3d(-1%, -1%, 0);
+        }
+        .dest-hero-slide[data-index="1"].is-active .dest-hero-slide-bg {
+            transform: scale(1.08) translate3d(1%, -1%, 0);
+        }
+        .dest-hero-slide[data-index="2"].is-active .dest-hero-slide-bg {
+            transform: scale(1.08) translate3d(-1%, 1%, 0);
+        }
+        .dest-hero-slide[data-index="3"].is-active .dest-hero-slide-bg {
+            transform: scale(1.08) translate3d(1%, 1%, 0);
+        }
+        .dest-hero-slide[data-index="4"].is-active .dest-hero-slide-bg {
+            transform: scale(1.08) translate3d(-1.5%, 0.5%, 0);
+        }
+        .dest-hero-slide[data-index="5"].is-active .dest-hero-slide-bg {
+            transform: scale(1.08) translate3d(0.5%, -1.5%, 0);
+        }
+
+        /* Sophisticated Dark Tint Overlay for High Contrast Readability */
+        .dest-hero-overlay {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(
+                180deg,
+                rgba(11, 37, 69, 0.76) 0%,
+                rgba(15, 23, 42, 0.62) 50%,
+                rgba(11, 37, 69, 0.84) 100%
+            );
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        /* Foreground Stationary Content Container */
+        .dest-hero-inner {
+            position: relative;
+            z-index: 10;
+            width: 100%;
+        }
+
+        .dest-hero h1 {
+            font-size: clamp(1.9rem, 3.8vw, 2.9rem);
+            font-weight: 800;
+            margin-bottom: 0.5rem;
+            color: var(--white);
+            text-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+        }
+
+        .search-box-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 780px;
+            margin: 1.5rem auto 0;
+            z-index: 50;
+        }
+
+        .search-bar-shell {
+            display: flex;
+            align-items: center;
+            background: var(--white);
+            border-radius: 16px;
+            padding: 0.45rem 0.55rem 0.45rem 1.15rem;
+            box-shadow: 0 16px 40px rgba(11, 37, 69, 0.32);
+            gap: 0.6rem;
+            transition: box-shadow 0.2s ease;
+        }
+
+        .search-bar-shell:focus-within {
+            box-shadow: 0 20px 48px rgba(11, 37, 69, 0.45);
+        }
+
+        /* Slideshow Indicator Dots */
+        .dest-hero-indicators {
+            position: absolute;
+            bottom: 1.15rem;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
+            z-index: 15;
+        }
+
+        .dest-hero-dot {
+            width: 26px;
+            height: 4px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.35);
+            border: none;
+            padding: 0;
+            cursor: pointer;
+            transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .dest-hero-dot:hover {
+            background: rgba(255, 255, 255, 0.7);
+        }
+
+        .dest-hero-dot.is-active {
+            width: 42px;
+            background: #fdba74;
+            box-shadow: 0 0 10px rgba(253, 186, 116, 0.65);
+        }
+
+        /* Respect Reduced Motion */
+        @media (prefers-reduced-motion: reduce) {
+            .dest-hero-slide {
+                transform: none !important;
+                transition: opacity 0.8s ease, visibility 0.8s !important;
+            }
+            .dest-hero-slide.is-leaving-left,
+            .dest-hero-slide.is-leaving-right {
+                transform: none !important;
+            }
+            .dest-hero-slide-bg {
+                transform: none !important;
+                transition: none !important;
+            }
+            .dest-hero-slide.is-active .dest-hero-slide-bg {
+                transform: none !important;
+            }
+        }
+
+        #destination-search-bar {
+            flex: 1;
+            border: none;
+            outline: none;
+            font-size: 0.98rem;
+            font-family: inherit;
+            color: var(--text-dark);
+            background: transparent;
+            min-width: 0;
+        }
+
+        #search-autocomplete-box {
+            position: absolute;
+            width: 100%;
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            top: calc(100% + 8px);
+            left: 0;
+            display: none;
+            z-index: 1200;
+            box-shadow: var(--shadow-lg);
+            overflow: hidden;
+            text-align: left;
+            color: var(--text-dark);
+            max-height: 360px;
+            overflow-y: auto;
+        }
+
+        .autocomplete-row {
+            padding: 0.8rem 1.15rem;
+            cursor: pointer;
+            font-size: 0.9rem;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.75rem;
+            transition: background-color 0.15s ease;
+        }
+
+        .autocomplete-row:hover {
+            background-color: var(--primary-tint);
+        }
+
+        .search-workspace {
+            padding: 2rem 0 4.5rem;
+        }
+
+        /* ==========================================================================
+           TripPlanner 2.0 - Compact Professional Destinations Filter Toolbar
+           ========================================================================== */
+        .dest-compact-filter-hub {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.07), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+            margin-bottom: 1.5rem;
+            position: relative;
+            overflow: visible !important;
+        }
+
+        /* Top Utility & Navigation Header Bar */
+        .dest-filter-topbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            padding: 0.7rem 1.15rem;
+            border-bottom: 1px solid var(--border);
+            background: #fafbfc;
+            border-top-left-radius: 14px;
+            border-top-right-radius: 14px;
+        }
+
+        .dest-filter-brand-group {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .dest-filter-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            font-size: 0.88rem;
+            font-weight: 700;
+            color: var(--tp-navy);
+            letter-spacing: 0.01em;
+        }
+
+        .dest-filter-title svg {
+            color: var(--primary);
+        }
+
+        .hierarchy-breadcrumb {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: var(--text-light);
+            margin: 0;
+            padding: 0;
+            border: none;
+        }
+
+        .crumb-btn {
+            background: var(--white);
+            border: 1px solid var(--border);
+            padding: 0.22rem 0.65rem;
+            border-radius: 999px;
+            font-family: inherit;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--tp-navy);
+            cursor: pointer;
+            transition: var(--transition-smooth);
+        }
+
+        .crumb-btn:hover, .crumb-btn.active {
+            background: var(--primary);
+            color: var(--white);
+            border-color: var(--primary);
+        }
+
+        .dest-filter-topbar-actions {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+            margin-left: auto;
+        }
+
+        .dest-top-action-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            background: var(--white);
+            border: 1px solid var(--border);
+            padding: 0.35rem 0.7rem;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-dark);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .dest-top-action-btn:hover {
+            background: #f1f5f9;
+            border-color: #cbd5e1;
+            color: var(--tp-navy);
+        }
+
+        .dest-reset-btn {
+            color: var(--text-light);
+        }
+
+        .dest-reset-btn:hover {
+            color: #ef4444;
+            border-color: #fca5a5;
+            background: #fef2f2;
+        }
+
+        /* Main Location & Category Controls Row (Single Horizontal Row on Desktop) */
+        .dest-filter-main-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr) auto;
+            gap: 0.65rem;
+            align-items: center;
+            padding: 0.85rem 1.15rem;
+            position: relative;
+            overflow: visible !important;
+        }
+
+        .dest-field-wrap {
+            position: relative;
+            width: 100%;
+        }
+
+        .dest-field-wrap.is-open {
+            z-index: 1040;
+        }
+
+        .dest-field-icon {
+            padding-left: 0.75rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: #94a3b8;
+            flex-shrink: 0;
+            pointer-events: none;
+        }
+
+        .geo-field-group {
+            display: flex;
+            flex-direction: column;
+            position: relative;
+        }
+
+        .geo-field-group.is-open {
+            z-index: 1040;
+        }
+
+        .geo-field-group label {
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--tp-navy);
+        }
+
+        .geo-input, .geo-select {
+            width: 100%;
+            padding: 0.6rem 0.85rem;
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            background: var(--white);
+            color: var(--text-dark);
+            outline: none;
+        }
+
+        .geo-input:focus, .geo-select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+        }
+
+        /* Searchable Autocomplete Dropdown Controls */
+        .geo-autocomplete-box {
+            position: relative;
+            display: flex;
+            align-items: center;
+            background: var(--white);
+            border: 1px solid var(--border-strong, #cbd5e1);
+            border-radius: 10px;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+        }
+
+        .geo-autocomplete-box:focus-within,
+        .geo-autocomplete-box.is-active {
+            border-color: var(--primary, #1d4ed8);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+        }
+
+        .geo-autocomplete-box.is-disabled {
+            background: #f8fafc;
+            border-color: #e2e8f0;
+            opacity: 0.8;
+            cursor: not-allowed;
+        }
+
+        .geo-autocomplete-input {
+            width: 100%;
+            padding: 0.65rem 0.5rem 0.65rem 0.85rem;
+            border: none;
+            outline: none;
+            font-family: inherit;
+            font-size: 0.88rem;
+            color: var(--text-dark, #0f172a);
+            background: transparent;
+        }
+
+        .geo-autocomplete-input:disabled {
+            cursor: not-allowed;
+            color: var(--text-light, #64748b);
+        }
+
+        .geo-autocomplete-clear {
+            background: transparent;
+            border: none;
+            color: #94a3b8;
+            font-size: 1.25rem;
+            line-height: 1;
+            cursor: pointer;
+            padding: 0 0.35rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.15s ease;
+        }
+
+        .geo-autocomplete-clear:hover {
+            color: #ef4444;
+        }
+
+        .geo-autocomplete-chevron {
+            padding-right: 0.75rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: #94a3b8;
+            pointer-events: none;
+            flex-shrink: 0;
+            transition: transform 0.2s ease;
+        }
+
+        .geo-field-group.is-open .geo-autocomplete-chevron {
+            transform: rotate(180deg);
+        }
+
+        .geo-autocomplete-dropdown {
+            position: absolute;
+            top: calc(100% + 5px);
+            left: 0;
+            right: 0;
+            max-height: 280px;
+            overflow-y: auto;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.16), 0 8px 10px -6px rgba(15, 23, 42, 0.1);
+            z-index: 1050;
+            margin: 0;
+            padding: 0.35rem 0;
+            scrollbar-width: thin;
+            scrollbar-color: #cbd5e1 transparent;
+        }
+
+        .geo-autocomplete-dropdown::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .geo-autocomplete-dropdown::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 3px;
+        }
+
+        .geo-option-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.55rem 0.85rem;
+            cursor: pointer;
+            font-size: 0.88rem;
+            color: var(--text-dark, #1e293b);
+            transition: background-color 0.12s ease;
+            user-select: none;
+            gap: 0.5rem;
+        }
+
+        .geo-option-row:hover,
+        .geo-option-row.is-focused {
+            background-color: #f1f5f9;
+        }
+
+        .geo-option-row.is-selected {
+            background-color: #eff6ff;
+            color: var(--primary, #1d4ed8);
+            font-weight: 600;
+        }
+
+        .geo-option-main {
+            display: flex;
+            align-items: center;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex: 1;
+        }
+
+        .geo-option-name {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .geo-opt-match {
+            color: var(--primary, #1d4ed8);
+            font-weight: 700;
+        }
+
+        .geo-option-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 0.15rem 0.45rem;
+            border-radius: 6px;
+            background: #f1f5f9;
+            color: #475569;
+            letter-spacing: 0.03em;
+            flex-shrink: 0;
+        }
+
+        .geo-option-row.is-selected .geo-option-badge {
+            background: #dbeafe;
+            color: var(--primary, #1d4ed8);
+        }
+
+        .geo-option-empty {
+            padding: 0.85rem 1rem;
+            font-size: 0.84rem;
+            color: #64748b;
+            text-align: center;
+            user-select: none;
+        }
+
+        .geo-option-special {
+            font-weight: 600;
+            color: var(--primary, #1d4ed8);
+            border-bottom: 1px dashed #e2e8f0;
+            margin-bottom: 0.25rem;
+            padding-bottom: 0.65rem;
+        }
+
+        .geo-select-hidden {
+            display: none !important;
+        }
+
+        .country-directory-drawer {
+            margin-top: 1.1rem;
+            padding-top: 1rem;
+            border-top: 1px dashed var(--border);
+            display: none;
+        }
+
+        .country-directory-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+            gap: 0.55rem;
+            max-height: 280px;
+            overflow-y: auto;
+            margin-top: 0.75rem;
+            padding-right: 0.25rem;
+        }
+
+        .country-tile-btn {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.45rem;
+            padding: 0.5rem 0.75rem;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--bg-light);
+            font-family: inherit;
+            font-size: 0.83rem;
+            font-weight: 600;
+            color: var(--text-dark);
+            cursor: pointer;
+            text-align: left;
+            transition: var(--transition-smooth);
+        }
+
+        .country-tile-btn:hover, .country-tile-btn.active {
+            border-color: var(--primary);
+            background: var(--primary-tint);
+            color: var(--primary);
+        }
+
+        /* Category Multi-Select Trigger Box */
+        .cat-multiselect-box {
+            position: relative;
+            display: flex;
+            align-items: center;
+            height: 42px;
+            background: var(--white);
+            border: 1px solid var(--border-strong, #cbd5e1);
+            border-radius: 10px;
+            padding: 0 0.5rem 0 0;
+            cursor: pointer;
+            user-select: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .cat-multiselect-box:hover {
+            border-color: #94a3b8;
+        }
+
+        .cat-multiselect-box:focus,
+        .cat-multiselect-box.is-active {
+            outline: none;
+            border-color: var(--primary, #1d4ed8);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+        }
+
+        .cat-multiselect-label-wrapper {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0 0.5rem;
+            flex: 1;
+            overflow: hidden;
+            white-space: nowrap;
+        }
+
+        .cat-multiselect-text {
+            font-size: 0.88rem;
+            font-weight: 600;
+            color: var(--text-dark, #0f172a);
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .cat-count-badge {
+            background: var(--primary, #1d4ed8);
+            color: var(--white);
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 0.1rem 0.45rem;
+            border-radius: 999px;
+            line-height: 1.2;
+        }
+
+        /* Category Multi-Select Dropdown Menu */
+        .cat-multiselect-dropdown {
+            position: absolute;
+            top: calc(100% + 5px);
+            left: 0;
+            width: 290px;
+            max-height: 340px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.16), 0 8px 10px -6px rgba(15, 23, 42, 0.1);
+            z-index: 1060;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            animation: dropdownFadeIn 0.15s ease-out;
+        }
+
+        @keyframes dropdownFadeIn {
+            from { opacity: 0; transform: translateY(-4px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .cat-dropdown-header {
+            padding: 0.65rem 0.75rem 0.5rem;
+            border-bottom: 1px solid #f1f5f9;
+            background: #f8fafc;
+            display: flex;
+            flex-direction: column;
+            gap: 0.45rem;
+        }
+
+        .cat-search-input {
+            width: 100%;
+            padding: 0.4rem 0.65rem;
+            font-size: 0.82rem;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            outline: none;
+            font-family: inherit;
+            background: #ffffff;
+        }
+
+        .cat-search-input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.1);
+        }
+
+        .cat-actions-bar {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.75rem;
+        }
+
+        .cat-action-link {
+            background: none;
+            border: none;
+            padding: 0;
+            color: var(--primary, #1d4ed8);
+            font-weight: 600;
+            font-size: inherit;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .cat-action-link:hover {
+            text-decoration: underline;
+        }
+
+        .cat-action-divider {
+            color: #cbd5e1;
+        }
+
+        .cat-options-list {
+            max-height: 230px;
+            overflow-y: auto;
+            padding: 0.35rem 0;
+            scrollbar-width: thin;
+            scrollbar-color: #cbd5e1 transparent;
+        }
+
+        .cat-option-row {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            padding: 0.48rem 0.85rem;
+            cursor: pointer;
+            font-size: 0.84rem;
+            color: var(--text-dark, #1e293b);
+            transition: background-color 0.1s ease;
+            user-select: none;
+        }
+
+        .cat-option-row:hover {
+            background-color: #f1f5f9;
+        }
+
+        .cat-option-row.is-checked {
+            background-color: #eff6ff;
+            color: var(--primary, #1d4ed8);
+            font-weight: 600;
+        }
+
+        .cat-option-checkbox {
+            width: 15px;
+            height: 15px;
+            accent-color: var(--primary, #1d4ed8);
+            cursor: pointer;
+            margin: 0;
+        }
+
+        .cat-option-label {
+            flex: 1;
+            cursor: pointer;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Category Removable Chips Row */
+        .cat-chips-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0 1.15rem 0.65rem;
+            flex-wrap: wrap;
+            border-bottom: 1px dashed #f1f5f9;
+        }
+
+        .cat-chips-label {
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: var(--text-light);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .cat-chips-container {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            flex-wrap: wrap;
+        }
+
+        .cat-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            background: #eff6ff;
+            color: var(--primary, #1d4ed8);
+            border: 1px solid #bfdbfe;
+            border-radius: 999px;
+            padding: 0.18rem 0.55rem;
+            font-size: 0.76rem;
+            font-weight: 600;
+            transition: all 0.15s ease;
+        }
+
+        .cat-chip-remove {
+            background: none;
+            border: none;
+            padding: 0;
+            color: #60a5fa;
+            font-size: 1.05rem;
+            line-height: 1;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.15s ease;
+        }
+
+        .cat-chip-remove:hover {
+            color: #dc2626;
+        }
+
+        /* More Filters Toggle Button */
+        .dest-more-filters-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            height: 42px;
+            padding: 0 0.95rem;
+            background: #f8fafc;
+            border: 1px solid var(--border-strong, #cbd5e1);
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: var(--tp-navy);
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s ease;
+        }
+
+        .dest-more-filters-btn:hover {
+            background: #f1f5f9;
+            border-color: #94a3b8;
+        }
+
+        .dest-more-filters-btn.is-active {
+            background: #eff6ff;
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+        .more-filters-badge {
+            background: var(--primary, #1d4ed8);
+            color: var(--white);
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 0.08rem 0.4rem;
+            border-radius: 999px;
+            line-height: 1.2;
+        }
+
+        .more-filters-chevron {
+            transition: transform 0.2s ease;
+        }
+
+        .dest-more-filters-btn.is-active .more-filters-chevron {
+            transform: rotate(180deg);
+        }
+
+        /* Expandable "More Filters" Panel */
+        .more-filters-panel {
+            background: #f8fafc;
+            border-top: 1px solid var(--border);
+            padding: 0.85rem 1.15rem 1rem;
+            animation: panelSlideDown 0.2s ease-out;
+        }
+
+        @keyframes panelSlideDown {
+            from { opacity: 0; transform: translateY(-6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .more-filters-grid {
+            display: grid;
+            grid-template-columns: minmax(220px, 1.4fr) minmax(130px, 0.8fr) minmax(120px, 0.7fr) auto;
+            gap: 0.85rem;
+            align-items: end;
+        }
+
+        .more-filter-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.3rem;
+        }
+
+        .more-filter-group label {
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: var(--text-light);
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+
+        .more-filter-input-shell {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            background: var(--white);
+            border: 1px solid var(--border-strong, #cbd5e1);
+            border-radius: 8px;
+            padding: 0 0.75rem;
+            height: 38px;
+        }
+
+        .more-filter-input-shell:focus-within {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.12);
+        }
+
+        .more-filter-input-shell svg {
+            color: #94a3b8;
+            flex-shrink: 0;
+        }
+
+        .more-filter-input-shell input {
+            width: 100%;
+            border: none;
+            outline: none;
+            font-family: inherit;
+            font-size: 0.84rem;
+            color: var(--text-dark);
+            background: transparent;
+        }
+
+        .more-filters-grid select.discover-select-compact {
+            height: 38px;
+            padding: 0 0.75rem;
+            border: 1px solid var(--border-strong, #cbd5e1);
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 0.84rem;
+            color: var(--text-dark);
+            background: var(--white);
+            outline: none;
+            cursor: pointer;
+        }
+
+        .more-filters-grid select.discover-select-compact:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.12);
+        }
+
+        .more-filter-services .optional-services-pills {
+            display: flex;
+            gap: 0.4rem;
+            margin: 0;
+            height: 38px;
+            align-items: center;
+        }
+
+        .more-filter-services .optional-service-btn {
+            height: 36px;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            border: 1px solid var(--border-strong, #cbd5e1);
+            background: var(--white);
+            padding: 0 0.8rem;
+            border-radius: 8px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-dark);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .more-filter-services .optional-service-btn:hover {
+            background: #f1f5f9;
+            border-color: #94a3b8;
+        }
+
+        .more-filter-services .optional-service-btn.active {
+            background: #eff6ff;
+            color: var(--primary, #1d4ed8);
+            border-color: var(--primary, #1d4ed8);
+        }
+
+        /* Status & Results Summary Bar */
+        .dest-filter-statusbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            padding: 0.55rem 1.15rem;
+            border-top: 1px solid var(--border);
+            background: #fafbfc;
+            border-bottom-left-radius: 14px;
+            border-bottom-right-radius: 14px;
+        }
+
+        /* Responsive Breakpoints */
+        @media (max-width: 1024px) {
+            .dest-filter-main-row {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+            .dest-field-wrap.category-dropdown-group {
+                grid-column: span 2;
+            }
+            .dest-more-filters-btn {
+                grid-column: span 1;
+            }
+            .more-filters-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        @media (max-width: 640px) {
+            .dest-filter-topbar {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+            .dest-filter-topbar-actions {
+                width: 100%;
+                justify-content: space-between;
+            }
+            .dest-filter-main-row {
+                grid-template-columns: 1fr;
+            }
+            .dest-field-wrap.category-dropdown-group {
+                grid-column: span 1;
+            }
+            .dest-more-filters-btn {
+                grid-column: span 1;
+                width: 100%;
+            }
+            .cat-multiselect-dropdown {
+                width: 100%;
+            }
+            .more-filters-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .view-toggle-group {
+            display: inline-flex;
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 3px;
+            gap: 4px;
+        }
+
+        .view-mode-btn {
+            border: none;
+            background: transparent;
+            padding: 0.4rem 0.85rem;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 0.82rem;
+            font-weight: 700;
+            color: var(--text-light);
+            cursor: pointer;
+        }
+
+        .view-mode-btn.active {
+            background: var(--white);
+            color: var(--primary);
+            box-shadow: var(--shadow-xs);
+        }
+
+        /* Split Grid + Live Map Workspace */
+        .discovery-layout {
+            display: block;
+        }
+
+        .discovery-layout.split-map-mode {
+            display: grid;
+            grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+            gap: 1.5rem;
+            align-items: start;
+        }
+
+        #destinations-cards-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 1.4rem;
+        }
+
+        .discovery-map-panel {
+            display: none;
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            box-shadow: var(--shadow-md);
+            position: sticky;
+            top: calc(var(--nav-height) + 16px);
+        }
+
+        .discovery-layout.split-map-mode .discovery-map-panel {
+            display: block;
+        }
+
+        #discovery-leaflet-map {
+            width: 100%;
+            height: 540px;
+        }
+
+        /* Result Card Styling */
+        .destination-card {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            flex-direction: column;
+            transition: var(--transition-smooth);
+        }
+
+        .destination-card:hover {
+            transform: translateY(-5px);
+            box-shadow: var(--shadow-lg);
+            border-color: #93c5fd;
+        }
+
+        .dest-card-media {
+            position: relative;
+            aspect-ratio: 16 / 10;
+            width: 100%;
+            overflow: hidden;
+            background: #f1f5f9;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+
+        .dest-card-media.is-loading {
+            background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+            background-size: 200% 100%;
+            animation: tpShimmer 1.5s infinite;
+        }
+
+        .dest-card-media img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+        }
+
+        .destination-card:hover .dest-card-media img {
+            transform: scale(1.06);
+        }
+
+        .dest-card-overlay {
+            position: absolute;
+            inset: auto 0 0 0;
+            padding: 2.2rem 1rem 0.75rem;
+            background: linear-gradient(180deg, rgba(11, 37, 69, 0) 0%, rgba(11, 37, 69, 0.85) 100%);
+            color: var(--white);
+            pointer-events: none;
+        }
+
+        .dest-card-overlay-title {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 1.05rem;
+            font-weight: 800;
+            line-height: 1.2;
+            color: var(--white);
+        }
+
+        .dest-card-overlay-country {
+            font-size: 0.76rem;
+            color: #e2e8f0;
+            font-weight: 600;
+            margin-top: 0.12rem;
+        }
+
+        .dest-card-placeholder-visual {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            padding: 1.25rem 1rem 0.85rem;
+            border-bottom: 1px solid var(--border);
+            transition: var(--transition-smooth);
+        }
+
+        .dest-card-placeholder-visual.fallback-nature {
+            background: linear-gradient(145deg, #064e3b 0%, #047857 40%, #0f172a 100%);
+            color: #ecfdf5;
+        }
+
+        .dest-card-placeholder-visual.fallback-beach {
+            background: linear-gradient(145deg, #0c4a6e 0%, #0284c7 45%, #0f172a 100%);
+            color: #f0f9ff;
+        }
+
+        .dest-card-placeholder-visual.fallback-waterfall {
+            background: linear-gradient(145deg, #134e4a 0%, #0d9488 45%, #0f172a 100%);
+            color: #f0fdfa;
+        }
+
+        .dest-card-placeholder-visual.fallback-historical {
+            background: linear-gradient(145deg, #78350f 0%, #b45309 45%, #0f172a 100%);
+            color: #fffbeb;
+        }
+
+        .dest-card-placeholder-visual.fallback-religious {
+            background: linear-gradient(145deg, #581c87 0%, #7e22ce 45%, #0f172a 100%);
+            color: #faf5ff;
+        }
+
+        .dest-card-placeholder-visual.fallback-museum {
+            background: linear-gradient(145deg, #1e1b4b 0%, #4338ca 45%, #0f172a 100%);
+            color: #eef2ff;
+        }
+
+        .dest-card-placeholder-visual.fallback-food {
+            background: linear-gradient(145deg, #7f1d1d 0%, #dc2626 45%, #0f172a 100%);
+            color: #fef2f2;
+        }
+
+        .dest-card-placeholder-visual.fallback-lodging {
+            background: linear-gradient(145deg, #1e293b 0%, #334155 50%, #0f172a 100%);
+            color: #f8fafc;
+        }
+
+        .dest-card-placeholder-visual.fallback-mountain {
+            background: linear-gradient(145deg, #1c1917 0%, #57534e 45%, #0f172a 100%);
+            color: #fafaf9;
+        }
+
+        .dest-card-placeholder-visual.fallback-attraction {
+            background: linear-gradient(145deg, #0f172a 0%, #1e3a8a 50%, #0284c7 100%);
+            color: #f8fafc;
+        }
+
+        .dest-fallback-icon-watermark {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            opacity: 0.18;
+            pointer-events: none;
+            transition: transform 0.4s ease;
+        }
+
+        .destination-card:hover .dest-fallback-icon-watermark {
+            transform: scale(1.12) rotate(4deg);
+            opacity: 0.28;
+        }
+
+        .dest-fallback-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            background: rgba(255, 255, 255, 0.16);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            color: #ffffff;
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 0.2rem 0.55rem;
+            border-radius: 999px;
+            margin-bottom: 0.4rem;
+            width: fit-content;
+        }
+
+        .dest-fallback-title {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 1.05rem;
+            font-weight: 800;
+            line-height: 1.25;
+            color: #ffffff;
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+        }
+
+        .dest-fallback-location {
+            font-size: 0.76rem;
+            color: rgba(255, 255, 255, 0.85);
+            font-weight: 600;
+            margin-top: 0.15rem;
+        }
+
+        .dest-card-verified-badge {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            background: rgba(11, 37, 69, 0.8);
+            backdrop-filter: blur(6px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #e2e8f0;
+            font-size: 0.64rem;
+            font-weight: 700;
+            padding: 0.2rem 0.5rem;
+            border-radius: 6px;
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            gap: 0.28rem;
+            pointer-events: none;
+        }
+
+        .dest-card-code {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(11, 37, 69, 0.85);
+            backdrop-filter: blur(6px);
+            color: var(--white);
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 0.22rem 0.58rem;
+            border-radius: 8px;
+            z-index: 2;
+        }
+
+        .dest-card-gallery-pill {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: rgba(255, 255, 255, 0.92);
+            color: var(--tp-navy);
+            border: 1px solid rgba(15, 23, 42, 0.12);
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 0.24rem 0.62rem;
+            border-radius: 999px;
+            cursor: pointer;
+            z-index: 2;
+            transition: var(--transition-smooth);
+        }
+
+        .dest-card-gallery-pill:hover {
+            background: var(--primary);
+            color: var(--white);
+        }
+
+        /* Interactive Photo Gallery Modal */
+        .tp-gallery-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(11, 37, 69, 0.78);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            z-index: 2200;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: clamp(0.75rem, 2.5vw, 2rem);
+        }
+
+        .tp-gallery-modal {
+            background: var(--white);
+            border-radius: var(--radius-xl);
+            max-width: 880px;
+            width: 100%;
+            max-height: 92vh;
+            overflow-y: auto;
+            box-shadow: var(--shadow-lg);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .tp-gallery-header {
+            padding: 1.05rem 1.35rem;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .tp-gallery-stage {
+            position: relative;
+            background: #0f172a;
+            aspect-ratio: 16 / 9;
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .tp-gallery-stage img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        .tp-gallery-nav-btn {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 42px;
+            height: 42px;
+            border-radius: 50%;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            background: rgba(11, 37, 69, 0.75);
+            color: var(--white);
+            font-size: 1.15rem;
+            font-weight: 800;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: background-color 0.2s ease;
+        }
+
+        .tp-gallery-nav-btn:hover:not(:disabled) {
+            background: var(--primary);
+        }
+
+        .tp-gallery-nav-btn.prev { left: 14px; }
+        .tp-gallery-nav-btn.next { right: 14px; }
+
+        .tp-gallery-footer {
+            padding: 1rem 1.35rem 1.25rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.85rem;
+        }
+
+        .tp-gallery-thumbs {
+            display: flex;
+            gap: 0.55rem;
+            overflow-x: auto;
+            padding-bottom: 0.25rem;
+        }
+
+        .tp-gallery-thumb-btn {
+            width: 78px;
+            height: 54px;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 2px solid transparent;
+            padding: 0;
+            cursor: pointer;
+            flex-shrink: 0;
+            background: #e2e8f0;
+        }
+
+        .tp-gallery-thumb-btn.active {
+            border-color: var(--primary);
+        }
+
+        .tp-gallery-thumb-btn img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .dest-card-body {
+            padding: 1.15rem;
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+        }
+
+        .dest-card-actions {
+            margin-top: auto;
+            padding-top: 0.9rem;
+            border-top: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+        }
+
+        /* Multi-Destination Trip Basket Bar */
+        .trip-basket-dock {
+            background: linear-gradient(135deg, #0b2545 0%, #13315c 100%);
+            color: var(--white);
+            border-radius: var(--radius-lg);
+            padding: 1.15rem 1.4rem;
+            margin-bottom: 1.5rem;
+            box-shadow: var(--shadow-lg);
+            display: none;
+        }
+
+        .trip-basket-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.55rem;
+            margin: 0.75rem 0 1rem;
+        }
+
+        .basket-stop-chip {
+            background: rgba(255, 255, 255, 0.14);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 999px;
+            padding: 0.35rem 0.7rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-size: 0.84rem;
+            font-weight: 600;
+        }
+
+        .basket-stop-btn {
+            background: rgba(255, 255, 255, 0.18);
+            border: none;
+            color: var(--white);
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            font-size: 0.72rem;
+            cursor: pointer;
+        }
+
+        @media (max-width: 980px) {
+            .hierarchy-selectors-grid,
+            .discovery-layout.split-map-mode,
+            .tp-detail-grid {
+                grid-template-columns: 1fr;
+            }
+            .discovery-map-panel {
+                position: static;
+            }
+            #discovery-leaflet-map {
+                height: 380px;
+            }
+        }
+
+        /* Tourist Attraction Discovery Toolbar & Card Metadata */
+        .discover-filters-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.65rem;
+            align-items: center;
+            padding-top: 0.7rem;
+            border-top: 1px dashed var(--border);
+        }
+
+        .discover-within-group {
+            position: relative;
+            flex: 1 1 220px;
+            max-width: 310px;
+        }
+
+        .discover-within-input {
+            width: 100%;
+            padding: 0.45rem 0.75rem;
+            border: 1.5px solid var(--border);
+            border-radius: var(--radius-sm);
+            font-size: 0.85rem;
+            background: var(--white);
+            color: var(--tp-navy);
+        }
+
+        .discover-select-compact {
+            padding: 0.44rem 0.68rem;
+            border: 1.5px solid var(--border);
+            border-radius: var(--radius-sm);
+            font-size: 0.84rem;
+            font-weight: 600;
+            background: var(--white);
+            color: var(--tp-navy);
+            cursor: pointer;
+        }
+
+        .optional-services-pills {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            margin-left: auto;
+            flex-wrap: wrap;
+        }
+
+        .optional-service-btn {
+            border: 1px dashed #cbd5e1;
+            background: #f8fafc;
+            color: var(--text-light);
+            padding: 0.34rem 0.72rem;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .optional-service-btn.active,
+        .optional-service-btn:hover {
+            border-color: var(--tp-teal);
+            color: var(--tp-teal);
+            background: #f0fdfa;
+        }
+
+        .dest-distance-badge {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            background: rgba(11, 37, 69, 0.84);
+            color: #ffffff;
+            padding: 0.22rem 0.62rem;
+            border-radius: 999px;
+            font-size: 0.73rem;
+            font-weight: 700;
+        }
+
+        .dest-photo-count-badge {
+            position: absolute;
+            bottom: 10px;
+            left: 12px;
+            background: rgba(15, 23, 42, 0.76);
+            color: #f8fafc;
+            padding: 0.2rem 0.55rem;
+            border-radius: 6px;
+            font-size: 0.72rem;
+            font-weight: 600;
+        }
+
+        .dest-popularity-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.28rem;
+            background: #ecfeff;
+            color: #0e7490;
+            border: 1px solid #cffafe;
+            border-radius: 999px;
+            padding: 0.16rem 0.55rem;
+            font-size: 0.72rem;
+            font-weight: 700;
+        }
+
+        /* Rich Attraction Detail Modal */
+        .tp-detail-modal {
+            max-width: 980px;
+            max-height: 92vh;
+            overflow-y: auto;
+        }
+
+        .tp-detail-grid {
+            display: grid;
+            grid-template-columns: 1.25fr 0.95fr;
+            gap: 1.2rem;
+            padding: 1.25rem;
+        }
+
+        .tp-detail-mini-map {
+            width: 100%;
+            height: 210px;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border);
+            margin-top: 0.75rem;
+            z-index: 1;
+        }
+
+        .nearby-attractions-strip {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+            margin-top: 0.5rem;
+        }
+
+        .nearby-attraction-chip {
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--tp-navy);
+            border-radius: 999px;
+            padding: 0.3rem 0.7rem;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: border-color 0.2s ease, background-color 0.2s ease;
+        }
+
+        .nearby-attraction-chip:hover {
+            border-color: var(--primary);
+            background: #fff7ed;
+        }
+
+        .itinerary-assign-panel {
+            margin-top: 0.9rem;
+            padding: 0.85rem;
+            border-radius: var(--radius-md);
+            background: #f8fafc;
+            border: 1px solid var(--border);
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar">
+        <a href="index.html" class="logo">
+            <span class="logo-mark" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+            </span>
+            Trip<span>Planner</span>
+        </a>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="search.html" class="active">Destinations</a></li>
+            <li><a href="planner.html">AI Planner</a></li>
+            <li><a href="budget.html">Budget</a></li>
+            <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
+            <li><a href="map.html">Map</a></li>
+            <li><a href="chatbot.html">AI Chatbot</a></li>
+            <li><a href="profile.html">Profile</a></li>
+        </ul>
+        <div class="nav-auth">
+            <a href="login.html" class="btn-login">Login</a>
+            <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+        </div>
+    </nav>
+
+    <!-- Full-Width Travel Hero Section with Animated Slideshow -->
+    <header class="dest-hero" id="dest-hero-section">
+        <!-- Background Slideshow Track -->
+        <div class="dest-hero-slideshow" id="dest-hero-slideshow" aria-hidden="true">
+            <div class="dest-hero-slide is-active" data-index="0">
+                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/alpine-lake.jpg');"></div>
+            </div>
+            <div class="dest-hero-slide" data-index="1">
+                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/tropical-beach.jpg');"></div>
+            </div>
+            <div class="dest-hero-slide" data-index="2">
+                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/lush-waterfall.jpg');"></div>
+            </div>
+            <div class="dest-hero-slide" data-index="3">
+                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/eiffel-landmark.jpg');"></div>
+            </div>
+            <div class="dest-hero-slide" data-index="4">
+                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/coastal-santorini.jpg');"></div>
+            </div>
+            <div class="dest-hero-slide" data-index="5">
+                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/kyoto-city.jpg');"></div>
+            </div>
+        </div>
+
+        <!-- Dark Tint Overlay for High Contrast Text Readability -->
+        <div class="dest-hero-overlay" aria-hidden="true"></div>
+
+        <!-- Foreground Stationary Content -->
+        <div class="tp-container dest-hero-inner">
+            <span class="tp-eyebrow" style="background:rgba(255,255,255,0.16); color:#fdba74;">Worldwide Tourist Attraction Atlas · 250 Countries &amp; Landmarks</span>
+            <h1>Discover Iconic Attractions Everywhere on Earth</h1>
+            <p style="color:#e2e8f0; max-width:690px; margin:0 auto;">Browse countries, states, and towns worldwide to uncover historical monuments, beaches, mountains, waterfalls, temples, museums, and hidden local wonders.</p>
+
+            <div class="search-box-wrapper">
+                <div class="search-bar-shell">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input type="text" id="destination-search-bar" placeholder="Search any country, city, village, postal code, or attraction (e.g. Eiffel Tower, Lalbagh, Kyoto)..." autocomplete="off">
+                    <button type="button" class="tp-btn-sm tp-btn-primary" onclick="executeDirectGlobalSearch()">Search</button>
+                </div>
+                <div id="search-autocomplete-box"></div>
+            </div>
+        </div>
+
+        <!-- Slideshow Indicators -->
+        <div class="dest-hero-indicators" id="dest-slide-indicators" aria-label="Slideshow controls">
+            <button type="button" class="dest-hero-dot is-active" data-slide="0" aria-label="Slide 1 - Swiss Alps and Mountain Lakes"></button>
+            <button type="button" class="dest-hero-dot" data-slide="1" aria-label="Slide 2 - Tropical Beaches and Maldives"></button>
+            <button type="button" class="dest-hero-dot" data-slide="2" aria-label="Slide 3 - Iceland Waterfalls"></button>
+            <button type="button" class="dest-hero-dot" data-slide="3" aria-label="Slide 4 - Paris Eiffel Tower &amp; Landmarks"></button>
+            <button type="button" class="dest-hero-dot" data-slide="4" aria-label="Slide 5 - Santorini Coastal Scenery"></button>
+            <button type="button" class="dest-hero-dot" data-slide="5" aria-label="Slide 6 - Kyoto Japanese Temples"></button>
+        </div>
+    </header>
+
+    <main class="tp-container search-workspace">
+        <!-- Unified Compact Filter Toolbar -->
+        <section class="dest-compact-filter-hub" id="dest-filter-hub" aria-label="Destinations search and discovery filters">
+            <!-- Top Utility & Navigation Header Bar -->
+            <div class="dest-filter-topbar">
+                <div class="dest-filter-brand-group">
+                    <div class="dest-filter-title">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+                        </svg>
+                        <span>Filters</span>
+                    </div>
+                    <!-- Location Breadcrumb -->
+                    <nav class="hierarchy-breadcrumb compact-breadcrumb" id="geo-breadcrumb-bar" aria-label="Geographic path">
+                        <button type="button" class="crumb-btn active" onclick="resetToWorldOverview()">World</button>
+                    </nav>
+                </div>
+
+                <div class="dest-filter-topbar-actions">
+                    <!-- Browse All 250 Countries -->
+                    <button type="button" id="btn-toggle-country-drawer" class="dest-top-action-btn" onclick="toggleAllCountriesDrawer()">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+                        <span>Browse All 250 Countries</span>
+                    </button>
+                    <!-- World Overview -->
+                    <button type="button" class="dest-top-action-btn" onclick="resetToWorldOverview()">
+                        <span>World Overview</span>
+                    </button>
+                    <!-- Reset Filters Option -->
+                    <button type="button" id="btn-reset-all-filters" class="dest-top-action-btn dest-reset-btn" onclick="resetAllDestFilters()" title="Reset all location, category, and advanced filters">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                        <span>Reset Filters</span>
+                    </button>
+                    <!-- View Mode Switcher -->
+                    <div class="view-toggle-group" role="group" aria-label="Results view mode">
+                        <button type="button" id="btn-view-list" class="view-mode-btn active" onclick="setDiscoveryViewMode('grid')">Grid View</button>
+                        <button type="button" id="btn-view-split" class="view-mode-btn" onclick="setDiscoveryViewMode('split')">Split Map View</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Location & Category Controls Row (Single Horizontal Row on Desktop) -->
+            <div class="dest-filter-main-row">
+                <!-- 1. Country Dropdown -->
+                <div class="dest-field-wrap geo-field-group" id="country-field-group">
+                    <div class="geo-autocomplete-box" id="country-autocomplete-box">
+                        <span class="dest-field-icon" aria-hidden="true">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/></svg>
+                        </span>
+                        <input
+                            type="text"
+                            id="country-search-input"
+                            class="geo-autocomplete-input"
+                            placeholder="Country (e.g. France, Japan)..."
+                            autocomplete="off"
+                            spellcheck="false"
+                            aria-autocomplete="list"
+                            aria-expanded="false"
+                            aria-controls="country-autocomplete-dropdown"
+                        />
+                        <button type="button" id="country-clear-btn" class="geo-autocomplete-clear" aria-label="Clear country selection" title="Clear selection" style="display:none;">&times;</button>
+                        <span class="geo-autocomplete-chevron" aria-hidden="true">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                        </span>
+                        <div class="geo-autocomplete-dropdown" id="country-autocomplete-dropdown" role="listbox" style="display:none;"></div>
+                    </div>
+                    <select id="country-explorer-select" class="geo-select-hidden" style="display:none;" onchange="handleCountryDropdownChange(this.value)">
+                        <option value="">-- Select Any Country --</option>
+                    </select>
+                </div>
+
+                <!-- 2. State / Province Dropdown -->
+                <div class="dest-field-wrap geo-field-group" id="state-field-group">
+                    <div class="geo-autocomplete-box is-disabled" id="state-autocomplete-box">
+                        <span class="dest-field-icon" aria-hidden="true">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+                        </span>
+                        <input
+                            type="text"
+                            id="state-search-input"
+                            class="geo-autocomplete-input"
+                            placeholder="State / Province..."
+                            disabled
+                            autocomplete="off"
+                            spellcheck="false"
+                            aria-autocomplete="list"
+                            aria-expanded="false"
+                            aria-controls="state-autocomplete-dropdown"
+                        />
+                        <button type="button" id="state-clear-btn" class="geo-autocomplete-clear" aria-label="Clear state selection" title="Clear selection" style="display:none;">&times;</button>
+                        <span class="geo-autocomplete-chevron" aria-hidden="true">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                        </span>
+                        <div class="geo-autocomplete-dropdown" id="state-autocomplete-dropdown" role="listbox" style="display:none;"></div>
+                    </div>
+                    <select id="state-explorer-select" class="geo-select-hidden" style="display:none;" disabled onchange="handleStateDropdownChange(this.value)">
+                        <option value="">-- Select a country first --</option>
+                    </select>
+                </div>
+
+                <!-- 3. City / Town Dropdown -->
+                <div class="dest-field-wrap geo-field-group" id="city-field-group">
+                    <div class="geo-autocomplete-box is-disabled" id="city-autocomplete-box">
+                        <span class="dest-field-icon" aria-hidden="true">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+                        </span>
+                        <input
+                            type="text"
+                            id="city-search-input"
+                            class="geo-autocomplete-input"
+                            placeholder="City / Town..."
+                            disabled
+                            autocomplete="off"
+                            spellcheck="false"
+                            aria-autocomplete="list"
+                            aria-expanded="false"
+                            aria-controls="city-autocomplete-dropdown"
+                        />
+                        <button type="button" id="city-clear-btn" class="geo-autocomplete-clear" aria-label="Clear city selection" title="Clear selection" style="display:none;">&times;</button>
+                        <span class="geo-autocomplete-chevron" aria-hidden="true">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                        </span>
+                        <div class="geo-autocomplete-dropdown" id="city-autocomplete-dropdown" role="listbox" style="display:none;"></div>
+                    </div>
+                    <select id="city-explorer-select" class="geo-select-hidden" style="display:none;" disabled onchange="handleCityDropdownChange(this.value)">
+                        <option value="">-- Select a region or search --</option>
+                    </select>
+                </div>
+
+                <!-- 4. Attraction Categories Multi-Select Dropdown -->
+                <div class="dest-field-wrap category-dropdown-group" id="category-dropdown-group">
+                    <div class="cat-multiselect-box" id="cat-multiselect-box" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="cat-multiselect-dropdown">
+                        <span class="dest-field-icon" aria-hidden="true">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/><path d="M6 6h10"/><path d="M6 10h10"/></svg>
+                        </span>
+                        <div class="cat-multiselect-label-wrapper">
+                            <span class="cat-multiselect-text" id="cat-multiselect-text">Attraction Categories</span>
+                            <span class="cat-count-badge" id="cat-count-badge" style="display:none;">0</span>
+                        </div>
+                        <span class="geo-autocomplete-chevron" aria-hidden="true">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                        </span>
+                    </div>
+
+                    <!-- Category Multi-Select Dropdown Menu -->
+                    <div class="cat-multiselect-dropdown" id="cat-multiselect-dropdown" role="listbox" style="display:none;">
+                        <div class="cat-dropdown-header">
+                            <input type="text" id="cat-search-input" class="cat-search-input" placeholder="Search categories..." autocomplete="off">
+                            <div class="cat-actions-bar">
+                                <button type="button" class="cat-action-link" id="btn-cat-select-all" onclick="selectAllCategories()">Select All</button>
+                                <span class="cat-action-divider">|</span>
+                                <button type="button" class="cat-action-link" id="btn-cat-clear" onclick="clearAllCategories()">Clear</button>
+                            </div>
+                        </div>
+                        <div class="cat-options-list" id="cat-options-list">
+                            <!-- Populated dynamically / 13 categories -->
+                        </div>
+                    </div>
+                    <!-- Hidden container preserved for legacy tests -->
+                    <div id="region-tabs-row" style="display:none;"></div>
+                </div>
+
+                <!-- 5. More Filters Toggle Button -->
+                <button type="button" id="btn-toggle-more-filters" class="dest-more-filters-btn" onclick="toggleMoreFiltersPanel()" aria-expanded="false" aria-controls="more-filters-panel">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                    <span>More Filters</span>
+                    <span class="more-filters-badge" id="more-filters-badge" style="display:none;">0</span>
+                    <svg class="more-filters-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </button>
+            </div>
+
+            <!-- Active Category Chips Row (Removable Chips) -->
+            <div class="cat-chips-row" id="selected-category-chips-row" style="display:none;">
+                <span class="cat-chips-label">Active:</span>
+                <div class="cat-chips-container" id="cat-chips-container"></div>
+            </div>
+
+            <!-- Expandable "More Filters" Panel -->
+            <div class="more-filters-panel" id="more-filters-panel" style="display:none;">
+                <div class="more-filters-grid">
+                    <!-- Keyword search / Filter in this area -->
+                    <div class="more-filter-group more-filter-search">
+                        <label for="discover-within-input">Filter In Area</label>
+                        <div class="more-filter-input-shell">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                            <input type="text" id="discover-within-input" class="discover-within-input" placeholder="Filter attractions in this area (e.g. fort, beach, lake)...">
+                        </div>
+                    </div>
+
+                    <!-- Sort By -->
+                    <div class="more-filter-group">
+                        <label for="discover-sort-select">Sort By</label>
+                        <select id="discover-sort-select" class="discover-select-compact" onchange="handleDiscoverySortChange(this.value)">
+                            <option value="popularity">Popularity</option>
+                            <option value="distance">Nearest Distance</option>
+                        </select>
+                    </div>
+
+                    <!-- Radius -->
+                    <div class="more-filter-group">
+                        <label for="discover-radius-select">Radius</label>
+                        <select id="discover-radius-select" class="discover-select-compact" onchange="handleDiscoveryRadiusChange(this.value)">
+                            <option value="5">5 km</option>
+                            <option value="10" selected>10 km</option>
+                            <option value="20">20 km</option>
+                            <option value="30">30 km</option>
+                            <option value="50">50 km</option>
+                        </select>
+                    </div>
+
+                    <!-- Optional Services (Food & Stays) -->
+                    <div class="more-filter-group more-filter-services">
+                        <label>Optional Services</label>
+                        <div class="optional-services-pills" aria-label="Optional dining and stay categories">
+                            <button type="button" id="btn-cat-food" class="optional-service-btn" onclick="filterByCategory('food', this)">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>
+                                <span>Food &amp; Dining</span>
+                            </button>
+                            <button type="button" id="btn-cat-lodging" class="optional-service-btn" onclick="filterByCategory('lodging', this)">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>
+                                <span>Hotels &amp; Stays</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Country Directory Drawer (Browse All 250 Countries) -->
+            <div class="country-directory-drawer" id="country-directory-drawer">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.6rem;">
+                    <div style="display:flex; gap:0.65rem; align-items:center; flex:1; max-width:400px;">
+                        <input type="text" id="country-filter-input" class="geo-input" placeholder="Filter by country name or code (JP, US, FR)...">
+                    </div>
+                    <div style="display:flex; align-items:center; gap:0.75rem;">
+                        <span id="country-drawer-count" style="font-size:0.82rem; color:var(--text-light); font-weight:600;"></span>
+                        <span id="country-coverage-note" style="font-size:0.82rem; color:var(--text-light); display:none;"></span>
+                        <button type="button" class="tp-btn-sm" onclick="toggleAllCountriesDrawer()">Close Directory</button>
+                    </div>
+                </div>
+                <div class="country-directory-grid" id="country-directory-grid"></div>
+            </div>
+
+            <!-- Status & Results Summary Bar -->
+            <div class="dest-filter-statusbar">
+                <div id="explorer-result-summary" style="font-size:0.84rem; color:var(--text-light); font-weight:500;"></div>
+                <span id="geo-provider-badge" class="tp-badge tp-badge-draft">Provider: Worldwide Geo Engine</span>
+            </div>
+        </section>
+
+        <!-- Multi-Destination Trip Basket -->
+        <section class="trip-basket-dock" id="trip-basket-dock">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+                <div>
+                    <strong style="font-size:1.02rem;">Selected Trip Destinations (<span id="basket-count">0</span>)</strong>
+                    <span style="font-size:0.82rem; color:#cbd5e1; margin-left:0.5rem;">Order stops cleanly before launching your itinerary</span>
+                </div>
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                    <button type="button" class="tp-btn-sm" onclick="clearTripBasketAndRefresh()">Clear</button>
+                    <a href="map.html?mode=basket" class="tp-btn-sm">View Route on Map</a>
+                    <a href="planner.html?mode=basket" class="tp-btn-sm tp-btn-primary">Build Multi-Stop Itinerary →</a>
+                </div>
+            </div>
+            <div class="trip-basket-chips" id="trip-basket-chips"></div>
+        </section>
+
+        <!-- Discovery Output + Optional Split Map -->
+        <div class="discovery-layout" id="discovery-layout-wrapper">
+            <div>
+                <div id="destinations-cards-grid"></div>
+                <div id="load-more-container" style="text-align:center; margin-top:1.75rem; display:none;">
+                    <button type="button" id="btn-load-more-places" class="tp-btn tp-btn-outline" onclick="loadMoreDiscoveredPlaces()">Load More Places</button>
+                </div>
+            </div>
+
+            <aside class="discovery-map-panel" aria-label="Interactive discovery map">
+                <div style="padding:0.85rem 1rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+                    <strong style="font-size:0.9rem; color:var(--tp-navy);">Live Discovery Map</strong>
+                    <button type="button" class="tp-btn-sm" onclick="fitDiscoveryMapBounds()">Fit All Pins</button>
+                </div>
+                <div id="discovery-leaflet-map"></div>
+            </aside>
+        </div>
+    </main>
+
+    <footer class="tp-footer">
+        <div class="tp-container">
+            <div class="tp-footer-bottom" style="border-top:none; padding-top:0;">
+                <span>&copy; 2026 TripPlanner 2.0 · Worldwide Geographic Discovery</span>
+                <div class="tp-trust-pills">
+                    <a href="planner.html" class="tp-trust-pill">AI Planner</a>
+                    <a href="map.html" class="tp-trust-pill">Full-Screen Map</a>
+                    <a href="budget.html" class="tp-trust-pill">Budget Tracker</a>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="js/ui-utils.js"></script>
+    <script src="js/destinations.js"></script>
+</body>
+</html>

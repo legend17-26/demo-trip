@@ -1,0 +1,46 @@
+{
+  "name": "tripplanner",
+  "version": "2.0.0",
+  "description": "TripPlanner 2.0 - AI-Powered Global Travel Intelligence Platform",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/sync-frontend.js && next dev",
+    "build": "node scripts/sync-frontend.js && prisma generate && next build",
+    "start": "next start",
+    "lint": "next lint",
+    "frontend:sync": "node scripts/sync-frontend.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "prisma:push": "prisma db push",
+    "prisma:seed": "node scripts/seed.js",
+    "test:auth": "node scripts/test-auth.js",
+    "test:trips": "node scripts/test-trips.js",
+    "test:days": "node scripts/test-days.js",
+    "test:activities": "node scripts/test-activities.js",
+    "test:budget": "node scripts/test-budget.js",
+    "test:expenses": "node scripts/test-expenses.js",
+    "test:geo": "node scripts/test-geo.js",
+    "test:frontend": "node scripts/test-frontend.js",
+    "verify:db": "node scripts/verify-supabase-db.js"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "^2.0.2",
+    "@prisma/client": "^5.22.0",
+    "cookie": "^1.0.2",
+    "country-state-city": "^3.2.1",
+    "dotenv": "^16.4.7",
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/cookie": "^0.6.0",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.1",
+    "@types/react-dom": "^19.0.1",
+    "prisma": "^5.22.0",
+    "typescript": "^5.7.2"
+  }
+}

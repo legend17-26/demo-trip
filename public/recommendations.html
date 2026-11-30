@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hotels, Flights &amp; Packages Marketplace — TripPlanner</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        .market-hero {
+            margin-top: var(--nav-height);
+            padding: 3rem 0 2.5rem;
+            background:
+                linear-gradient(125deg, rgba(11, 37, 69, 0.92) 0%, rgba(29, 78, 216, 0.8) 65%, rgba(249, 115, 22, 0.72) 100%),
+                url('https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1800&q=80');
+            background-size: cover;
+            background-position: center;
+            color: var(--white);
+            text-align: center;
+        }
+
+        .marketplace-container {
+            padding: 2.25rem 0 4.5rem;
+        }
+
+        .marketplace-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+            margin-bottom: 2rem;
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 0.9rem 1.25rem;
+            box-shadow: var(--shadow-xs);
+        }
+
+        .marketplace-tabs {
+            display: flex;
+            gap: 0.55rem;
+            flex-wrap: wrap;
+        }
+
+        .market-tab-btn {
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            font-family: inherit;
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: var(--text-body);
+            padding: 0.6rem 1.25rem;
+            border-radius: 999px;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+        }
+
+        .market-tab-btn:hover {
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+        .market-tab-btn.active {
+            background: var(--primary);
+            color: var(--white);
+            border-color: var(--primary);
+            box-shadow: 0 4px 12px rgba(29, 78, 216, 0.22);
+        }
+
+        .market-filter-input {
+            padding: 0.58rem 0.95rem;
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            min-width: 240px;
+            outline: none;
+        }
+
+        .market-filter-input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+        }
+
+        .deals-grid-canvas {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+            gap: 1.75rem;
+        }
+
+        .deal-card {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            box-shadow: var(--shadow-sm);
+            transition: var(--transition-smooth);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .deal-card:hover {
+            transform: translateY(-6px);
+            box-shadow: var(--shadow-lg);
+            border-color: #93c5fd;
+        }
+
+        .deal-media-wrap {
+            position: relative;
+            height: 210px;
+            overflow: hidden;
+            background: #cbd5e1;
+        }
+
+        .deal-img-frame {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transition: transform 0.55s ease;
+        }
+
+        .deal-card:hover .deal-img-frame {
+            transform: scale(1.07);
+        }
+
+        .deal-discount-tag {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
+            color: var(--white);
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 0.28rem 0.65rem;
+            border-radius: 999px;
+        }
+
+        .deal-body {
+            padding: 1.35rem;
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            gap: 0.55rem;
+        }
+
+        .deal-meta-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+            font-size: 0.82rem;
+            font-weight: 600;
+        }
+
+        .deal-price-tag {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 1.45rem;
+            font-weight: 800;
+            color: var(--accent-hover);
+        }
+
+        .btn-booking-action {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
+            color: var(--white);
+            border: none;
+            padding: 0.68rem 1.15rem;
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 0.88rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+        }
+
+        .btn-booking-action:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 16px rgba(29, 78, 216, 0.28);
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar">
+        <a href="index.html" class="logo">
+            <span class="logo-mark" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+            </span>
+            Trip<span>Planner</span>
+        </a>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="search.html">Destinations</a></li>
+            <li><a href="planner.html">AI Planner</a></li>
+            <li><a href="budget.html">Budget</a></li>
+            <li><a href="recommendations.html" class="active">Hotels &amp; Flights</a></li>
+            <li><a href="map.html">Map</a></li>
+            <li><a href="chatbot.html">AI Chatbot</a></li>
+            <li><a href="profile.html">Profile</a></li>
+        </ul>
+        <div class="nav-auth">
+            <a href="login.html" class="btn-login">Login</a>
+            <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+        </div>
+    </nav>
+
+    <header class="market-hero">
+        <div class="tp-container">
+            <span class="tp-eyebrow" style="background:rgba(255,255,255,0.16); color:#fdba74;">Verified Partner Deals</span>
+            <h1 style="font-size:clamp(1.9rem, 3.8vw, 2.8rem); margin-bottom:0.5rem;">Member Stays, Flights &amp; Curated Packages</h1>
+            <p style="color:#e2e8f0; max-width:620px; margin:0 auto;">Compare verified member rates and send any stay, route, or package directly into your TripPlanner itinerary.</p>
+        </div>
+    </header>
+
+    <main class="tp-container marketplace-container">
+        <header class="marketplace-toolbar">
+            <div class="marketplace-tabs">
+                <button type="button" class="market-tab-btn active" id="tab-hotels" onclick="switchMarketplaceChannel('hotels')">Hotels &amp; Resorts</button>
+                <button type="button" class="market-tab-btn" id="tab-flights" onclick="switchMarketplaceChannel('flights')">Direct Flights</button>
+                <button type="button" class="market-tab-btn" id="tab-packages" onclick="switchMarketplaceChannel('packages')">Tour Packages</button>
+            </div>
+            <input type="text" id="marketplace-filter-input" class="market-filter-input" placeholder="Filter by city, hotel, or airline..." oninput="filterCurrentChannel()">
+        </header>
+
+        <section class="deals-grid-canvas" id="marketplace-cards-viewport"></section>
+    </main>
+
+    <footer class="tp-footer">
+        <div class="tp-container">
+            <div class="tp-footer-bottom" style="border-top:none; padding-top:0;">
+                <span>&copy; 2026 TripPlanner 2.0 · Deals Marketplace</span>
+                <div class="tp-trust-pills">
+                    <a href="planner.html" class="tp-trust-pill">AI Planner</a>
+                    <a href="budget.html" class="tp-trust-pill">Budget Tracker</a>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script src="js/ui-utils.js"></script>
+    <script src="js/recommendations.js"></script>
+</body>
+</html>

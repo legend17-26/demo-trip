@@ -1,0 +1,8 @@
+/**
+ * TripPlanner 2.0 - Global Stylesheet Bridge
+ * Path: src/styles/globals.css
+ *
+ * Imports and standardizes core design tokens, typography, and theme variables.
+ */
+
+@import "../../public/css/style.css";

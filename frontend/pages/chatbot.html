@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Travel Concierge — TripPlanner</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        .chatbot-workspace {
+            display: grid;
+            grid-template-columns: 330px minmax(0, 1fr);
+            margin-top: var(--nav-height);
+            height: calc(100vh - var(--nav-height));
+            min-height: 540px;
+            overflow: hidden;
+            background: var(--bg-light);
+        }
+
+        .chatbot-sidebar {
+            background: var(--white);
+            border-right: 1px solid var(--border);
+            padding: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            overflow-y: auto;
+        }
+
+        .sidebar-heading {
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: var(--tp-navy);
+            margin-bottom: 0.15rem;
+        }
+
+        .suggestion-card {
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 0.95rem 1rem;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+            text-align: left;
+            font-family: inherit;
+        }
+
+        .suggestion-card:hover {
+            border-color: var(--primary);
+            background: var(--primary-tint);
+            transform: translateY(-2px);
+            box-shadow: var(--shadow-xs);
+        }
+
+        .suggestion-title {
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: var(--primary);
+            margin-bottom: 0.25rem;
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .suggestion-desc {
+            font-size: 0.8rem;
+            color: var(--text-light);
+            line-height: 1.4;
+        }
+
+        .chat-console-frame {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            min-height: 0;
+            background: linear-gradient(180deg, #f8fafc 0%, #eff6ff 100%);
+        }
+
+        .chat-console-header {
+            background: var(--white);
+            border-bottom: 1px solid var(--border);
+            padding: 0.85rem 1.75rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .chat-history-viewport {
+            flex: 1;
+            padding: 1.75rem;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 1.15rem;
+        }
+
+        .message-row {
+            display: flex;
+            width: 100%;
+            animation: tpFadeUp 0.22s ease;
+        }
+
+        .message-row.assistant-mode {
+            justify-content: flex-start;
+        }
+
+        .message-row.user-mode {
+            justify-content: flex-end;
+        }
+
+        .msg-bubble {
+            max-width: min(78%, 680px);
+            padding: 0.95rem 1.25rem;
+            border-radius: 18px;
+            font-size: 0.94rem;
+            line-height: 1.55;
+            box-shadow: var(--shadow-sm);
+            white-space: pre-wrap;
+        }
+
+        .assistant-mode .msg-bubble {
+            background: var(--white);
+            color: var(--text-dark);
+            border: 1px solid var(--border);
+            border-top-left-radius: 4px;
+        }
+
+        .user-mode .msg-bubble {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
+            color: var(--white);
+            border-top-right-radius: 4px;
+        }
+
+        .chat-input-dock {
+            padding: 1.15rem 1.75rem;
+            background: var(--white);
+            border-top: 1px solid var(--border);
+        }
+
+        .input-form-wrapper {
+            display: flex;
+            gap: 0.85rem;
+            align-items: center;
+            max-width: 980px;
+            margin: 0 auto;
+        }
+
+        .chat-text-input {
+            flex: 1;
+            padding: 0.92rem 1.35rem;
+            border: 1px solid var(--border-strong);
+            border-radius: 999px;
+            font-family: inherit;
+            font-size: 0.94rem;
+            outline: none;
+            box-shadow: var(--shadow-xs);
+            transition: var(--transition-smooth);
+            min-width: 0;
+        }
+
+        .chat-text-input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 4px rgba(29, 78, 216, 0.14);
+        }
+
+        .btn-send-msg {
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
+            color: var(--white);
+            border: none;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.15rem;
+            font-weight: 700;
+            transition: var(--transition-smooth);
+            box-shadow: 0 6px 16px rgba(249, 115, 22, 0.25);
+            flex-shrink: 0;
+        }
+
+        .btn-send-msg:hover {
+            transform: scale(1.06);
+        }
+
+        @media (max-width: 900px) {
+            .chatbot-workspace {
+                grid-template-columns: 1fr;
+                height: auto;
+                min-height: calc(100vh - var(--nav-height));
+                overflow: visible;
+            }
+            .chatbot-sidebar {
+                border-right: none;
+                border-bottom: 1px solid var(--border);
+            }
+            .chat-history-viewport {
+                min-height: 360px;
+                max-height: 60vh;
+            }
+            .msg-bubble {
+                max-width: 90%;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar">
+        <a href="index.html" class="logo">
+            <span class="logo-mark" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+            </span>
+            Trip<span>Planner</span>
+        </a>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="search.html">Destinations</a></li>
+            <li><a href="planner.html">AI Planner</a></li>
+            <li><a href="budget.html">Budget</a></li>
+            <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
+            <li><a href="map.html">Map</a></li>
+            <li><a href="chatbot.html" class="active">AI Chatbot</a></li>
+            <li><a href="profile.html">Profile</a></li>
+        </ul>
+        <div class="nav-auth">
+            <a href="login.html" class="btn-login">Login</a>
+            <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+        </div>
+    </nav>
+
+    <div class="chatbot-workspace">
+        <aside class="chatbot-sidebar">
+            <div>
+                <h1 class="sidebar-heading">Travel Concierge</h1>
+                <p style="font-size:0.82rem; color:var(--text-light);">Choose a quick question or ask about any destination, budget tier, or itinerary idea.</p>
+            </div>
+
+            <button type="button" class="suggestion-card" onclick="triggerSuggestedChat('Plan My Goa Trip', 'Can you build a weekend trip outline for Goa covering beaches and dining?')">
+                <div class="suggestion-title">Plan My Goa Trip</div>
+                <div class="suggestion-desc">Coastal itinerary balancing North Goa beaches and South Goa retreats.</div>
+            </button>
+
+            <button type="button" class="suggestion-card" onclick="triggerSuggestedChat('Hotels in Dubai', 'Show me luxury hotel options around Downtown Dubai.')">
+                <div class="suggestion-title">Hotels in Dubai</div>
+                <div class="suggestion-desc">Compare Downtown &amp; Marina luxury accommodation areas.</div>
+            </button>
+
+            <button type="button" class="suggestion-card" onclick="triggerSuggestedChat('Budget for Paris', 'What is a realistic daily budget breakdown for Paris?')">
+                <div class="suggestion-title">Budget for Paris</div>
+                <div class="suggestion-desc">Realistic daily budget benchmarks across stays, transit, and food.</div>
+            </button>
+
+            <button type="button" class="suggestion-card" onclick="triggerSuggestedChat('Culinary Japan', 'What regional cuisines and food markets should I visit in Tokyo & Kyoto?')">
+                <div class="suggestion-title">Culinary Japan</div>
+                <div class="suggestion-desc">Signature markets from Tokyo Tsukiji to Kyoto Nishiki alleyways.</div>
+            </button>
+
+            <div style="margin-top:auto; padding-top:1rem; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:0.5rem;">
+                <a href="planner.html" class="tp-btn-sm tp-btn-primary">Open Full Trip Planner →</a>
+                <a href="budget.html" class="tp-btn-sm">Check Budget Calculator</a>
+            </div>
+        </aside>
+
+        <main class="chat-console-frame">
+            <div class="chat-console-header">
+                <div style="display:flex; align-items:center; gap:0.75rem;">
+                    <span class="tp-pulse-dot" aria-hidden="true"></span>
+                    <div>
+                        <strong style="color:var(--tp-navy); font-size:0.98rem;">TripPlanner AI Concierge</strong>
+                        <div style="font-size:0.78rem; color:var(--text-light);">Instant itinerary tips, destination guides &amp; budget benchmarks</div>
+                    </div>
+                </div>
+                <span class="tp-badge tp-badge-completed">Agent Online</span>
+            </div>
+
+            <div class="chat-history-viewport" id="chat-stream-viewport">
+                <div class="message-row assistant-mode">
+                    <div class="msg-bubble">Hello Traveler! I am your TripPlanner AI Concierge. Ask me about Goa, Dubai, Paris, Kyoto/Tokyo, Bali, Agra, London, or daily budget planning to get curated guidance right away.</div>
+                </div>
+            </div>
+
+            <footer class="chat-input-dock">
+                <form id="chat-input-form" class="input-form-wrapper" onsubmit="handleUserMessageSubmit(event)">
+                    <input type="text" id="chat-message-field" class="chat-text-input" placeholder="Ask about destinations, daily budgets, best neighborhoods..." autocomplete="off" required>
+                    <button type="submit" class="btn-send-msg" aria-label="Send message">➔</button>
+                </form>
+            </footer>
+        </main>
+    </div>
+
+    <script src="js/ui-utils.js"></script>
+    <script src="js/chatbot.js"></script>
+</body>
+</html>

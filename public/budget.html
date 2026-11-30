@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Travel Budget &amp; Expense Dashboard — TripPlanner</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        .budget-page-wrapper {
+            margin-top: var(--nav-height);
+            padding: 1.75rem clamp(1rem, 2.5vw, 2.25rem) 4rem;
+            max-width: 1400px;
+            width: 100%;
+            margin-left: auto;
+            margin-right: auto;
+        }
+
+        .budget-header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            flex-wrap: wrap;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .budget-trip-bar {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 1.1rem 1.4rem;
+            box-shadow: var(--shadow-sm);
+            margin-bottom: 1.75rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .budget-grid {
+            display: grid;
+            grid-template-columns: 420px minmax(0, 1fr);
+            gap: 1.75rem;
+            align-items: start;
+        }
+
+        .input-card, .visualization-card, .expenses-card {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 1.65rem;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .expenses-card {
+            margin-top: 1.75rem;
+        }
+
+        .input-row {
+            display: grid;
+            grid-template-columns: 1fr 145px;
+            gap: 0.85rem;
+            align-items: center;
+            margin-bottom: 0.9rem;
+        }
+
+        .input-label-group {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.9rem;
+            font-weight: 500;
+            color: var(--text-body);
+        }
+
+        .currency-field {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        .currency-symbol {
+            position: absolute;
+            left: 0.65rem;
+            color: var(--text-light);
+            font-weight: 700;
+            font-size: 0.78rem;
+            pointer-events: none;
+        }
+
+        .currency-field input, .currency-field select {
+            width: 100%;
+            padding: 0.55rem 0.65rem 0.55rem 2.45rem;
+            border: 1px solid var(--border-strong);
+            border-radius: 9px;
+            font-family: inherit;
+            outline: none;
+            text-align: right;
+            font-size: 0.92rem;
+            font-weight: 600;
+            color: var(--text-dark);
+            background: var(--white);
+            transition: var(--transition-smooth);
+        }
+
+        .currency-field input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+        }
+
+        .metrics-bar {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 0.9rem;
+            margin-bottom: 1.35rem;
+        }
+
+        .metric-box {
+            padding: 1.05rem;
+            border-radius: 14px;
+            border: 1px solid var(--border);
+            text-align: left;
+            transition: transform 0.2s ease;
+        }
+
+        .metric-box:hover {
+            transform: translateY(-2px);
+        }
+
+        .metric-value {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 1.38rem;
+            font-weight: 800;
+            margin-top: 0.3rem;
+            word-break: break-word;
+        }
+
+        .utilization-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: var(--text-light);
+        }
+
+        .utilization-track {
+            width: 100%;
+            height: 11px;
+            background: #e2e8f0;
+            border-radius: 999px;
+            overflow: hidden;
+            margin: 0.45rem 0 1.35rem 0;
+        }
+
+        .utilization-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--primary) 0%, var(--secondary) 100%);
+            border-radius: 999px;
+            transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.35s ease;
+        }
+
+        .chart-layout {
+            display: flex;
+            align-items: center;
+            justify-content: space-around;
+            flex-wrap: wrap;
+            gap: 1.75rem;
+            margin-top: 1.25rem;
+            padding: 1rem;
+            background: var(--bg-light);
+            border-radius: 14px;
+            border: 1px solid var(--border);
+        }
+
+        .chart-wrapper {
+            position: relative;
+            width: 210px;
+            height: 210px;
+            flex-shrink: 0;
+        }
+
+        .chart-center-label {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            text-align: center;
+        }
+
+        .legend-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.65rem;
+            min-width: 230px;
+            flex: 1;
+            max-width: 360px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.88rem;
+            background: var(--white);
+            padding: 0.45rem 0.75rem;
+            border-radius: 9px;
+            border: 1px solid var(--border);
+        }
+
+        .legend-color-label {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-weight: 600;
+            color: var(--text-dark);
+        }
+
+        .color-swatch {
+            width: 12px;
+            height: 12px;
+            border-radius: 4px;
+            flex-shrink: 0;
+        }
+
+        .category-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 1rem;
+            font-size: 0.88rem;
+        }
+
+        .category-table th, .category-table td {
+            padding: 0.72rem 0.8rem;
+            border-bottom: 1px solid var(--border);
+            text-align: left;
+        }
+
+        .category-table th {
+            color: var(--text-light);
+            font-size: 0.74rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            font-weight: 700;
+            background: var(--bg-light);
+        }
+
+        .expense-form-grid {
+            display: grid;
+            grid-template-columns: 155px 1fr 140px 155px auto;
+            gap: 0.75rem;
+            align-items: end;
+            margin-bottom: 1.5rem;
+            background: var(--bg-light);
+            padding: 1rem;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+
+        .expense-field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.3rem;
+        }
+
+        .expense-field-group label {
+            font-size: 0.76rem;
+            font-weight: 700;
+            color: var(--tp-navy);
+        }
+
+        .expense-input {
+            padding: 0.58rem 0.78rem;
+            border: 1px solid var(--border-strong);
+            border-radius: 9px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            outline: none;
+            background: var(--white);
+            color: var(--text-dark);
+        }
+
+        .expense-input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
+        }
+
+        .expense-item-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.85rem;
+            padding: 0.95rem 1.15rem;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            margin-bottom: 0.65rem;
+            background: var(--white);
+            transition: var(--transition-smooth);
+        }
+
+        .expense-item-row:hover {
+            border-color: #93c5fd;
+            box-shadow: var(--shadow-sm);
+        }
+
+        @media (max-width: 1080px) {
+            .budget-grid {
+                grid-template-columns: 1fr;
+            }
+            .metrics-bar {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            .expense-form-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        @media (max-width: 640px) {
+            .metrics-bar,
+            .expense-form-grid {
+                grid-template-columns: 1fr;
+            }
+            .category-table {
+                display: block;
+                overflow-x: auto;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar">
+        <a href="index.html" class="logo">
+            <span class="logo-mark" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+            </span>
+            Trip<span>Planner</span>
+        </a>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="search.html">Destinations</a></li>
+            <li><a href="planner.html">AI Planner</a></li>
+            <li><a href="budget.html" class="active">Budget</a></li>
+            <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
+            <li><a href="map.html">Map</a></li>
+            <li><a href="chatbot.html">AI Chatbot</a></li>
+            <li><a href="profile.html">Profile</a></li>
+        </ul>
+        <div class="nav-auth">
+            <a href="login.html" class="btn-login">Login</a>
+            <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+        </div>
+    </nav>
+
+    <main class="budget-page-wrapper">
+        <div class="budget-header-row">
+            <div>
+                <span class="tp-eyebrow">Travel Finance Intelligence</span>
+                <h1 class="tp-section-title" style="font-size:clamp(1.5rem, 2.5vw, 2rem);">Trip Budget &amp; Expense Ledger</h1>
+            </div>
+            <span id="budget-mode-pill" class="tp-badge tp-badge-draft">Calculator Mode</span>
+        </div>
+
+        <div id="budget-feedback-banner" class="tp-banner"></div>
+        <div id="budget-auth-banner" class="tp-banner tp-banner-info" style="display:none;">
+            You are previewing the standalone trip calculator. Sign in to load saved trips, persist allocations, and record expenses in PostgreSQL.
+            <a href="login.html?redirect=budget.html" style="font-weight:700; text-decoration:underline; margin-left:6px;">Sign In / Register →</a>
+        </div>
+
+        <div class="budget-trip-bar" id="budget-trip-bar" style="display:none;">
+            <div style="display:flex; align-items:center; gap:0.85rem; flex-wrap:wrap; flex:1;">
+                <label for="budget-trip-select" style="font-weight:700; font-size:0.9rem; color:var(--tp-navy);">Active Trip</label>
+                <select id="budget-trip-select" class="expense-input" style="min-width:250px;" onchange="handleBudgetTripChange(this.value)">
+                    <option value="">Loading trips...</option>
+                </select>
+                <label for="budget-currency-select" style="font-weight:600; font-size:0.86rem; color:var(--text-body);">Currency</label>
+                <select id="budget-currency-select" class="expense-input" onchange="handleBudgetCurrencyChange(this.value)">
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="GBP">GBP</option>
+                    <option value="INR">INR</option>
+                    <option value="JPY">JPY</option>
+                    <option value="CHF">CHF</option>
+                    <option value="AUD">AUD</option>
+                    <option value="CAD">CAD</option>
+                    <option value="AED">AED</option>
+                </select>
+            </div>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <a id="budget-open-planner-link" href="planner.html" class="tp-btn-sm tp-btn-primary">Open in Planner →</a>
+            </div>
+        </div>
+
+        <div class="budget-grid">
+            <!-- Left: Category Budget Allocation Panel -->
+            <section class="input-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.15rem; padding-bottom:0.85rem; border-bottom:1px solid var(--border);">
+                    <div>
+                        <h2 style="font-size: 1.2rem; color:var(--tp-navy); margin:0;">Allocated Budget</h2>
+                        <span style="font-size:0.8rem; color:var(--text-light);">Set target caps across travel categories</span>
+                    </div>
+                </div>
+
+                <div class="input-row" style="border-bottom: 1.5px dashed var(--border); padding-bottom: 1rem; margin-bottom: 1.1rem;">
+                    <div class="input-label-group"><strong style="color:var(--tp-navy);">Total Cap Allocation</strong></div>
+                    <div class="currency-field">
+                        <span class="currency-symbol" data-curr-label>USD</span>
+                        <input type="number" id="input-limit" value="3000" min="0" step="0.01" oninput="calculateFinancials()">
+                    </div>
+                </div>
+
+                <div class="input-row">
+                    <div class="input-label-group">Hotel &amp; Lodging</div>
+                    <div class="currency-field"><span class="currency-symbol" data-curr-label>USD</span><input type="number" id="exp-hotel" value="850" min="0" step="0.01" oninput="onAllocationInput()"></div>
+                </div>
+
+                <div class="input-row">
+                    <div class="input-label-group">Flights &amp; Airfare</div>
+                    <div class="currency-field"><span class="currency-symbol" data-curr-label>USD</span><input type="number" id="exp-flight" value="620" min="0" step="0.01" oninput="onAllocationInput()"></div>
+                </div>
+
+                <div class="input-row">
+                    <div class="input-label-group">Food &amp; Dining</div>
+                    <div class="currency-field"><span class="currency-symbol" data-curr-label>USD</span><input type="number" id="exp-food" value="400" min="0" step="0.01" oninput="onAllocationInput()"></div>
+                </div>
+
+                <div class="input-row">
+                    <div class="input-label-group">Local Transport</div>
+                    <div class="currency-field"><span class="currency-symbol" data-curr-label>USD</span><input type="number" id="exp-transport" value="180" min="0" step="0.01" oninput="onAllocationInput()"></div>
+                </div>
+
+                <div class="input-row">
+                    <div class="input-label-group">Activities &amp; Tours</div>
+                    <div class="currency-field"><span class="currency-symbol" data-curr-label>USD</span><input type="number" id="exp-activities" value="0" min="0" step="0.01" oninput="onAllocationInput()"></div>
+                </div>
+
+                <div class="input-row">
+                    <div class="input-label-group">Shopping &amp; Retail</div>
+                    <div class="currency-field"><span class="currency-symbol" data-curr-label>USD</span><input type="number" id="exp-shopping" value="350" min="0" step="0.01" oninput="onAllocationInput()"></div>
+                </div>
+
+                <div class="input-row">
+                    <div class="input-label-group">Miscellaneous / Extra</div>
+                    <div class="currency-field"><span class="currency-symbol" data-curr-label>USD</span><input type="number" id="exp-extra" value="150" min="0" step="0.01" oninput="onAllocationInput()"></div>
+                </div>
+
+                <button type="button" id="btn-save-budget" class="tp-btn-sm tp-btn-primary" style="width:100%; justify-content:center; padding:0.85rem; font-size:0.94rem; margin-top:0.85rem; display:none;" onclick="saveTripBudget()">
+                    Save Budget Allocations
+                </button>
+            </section>
+
+            <!-- Right: Telemetry, Utilization & Donut Visualization -->
+            <section class="visualization-card">
+                <div id="over-budget-warning" class="tp-banner tp-banner-error" style="display:none;">
+                    <strong>Over-Budget Alert:</strong> Recorded expenses exceed your allocated trip cap!
+                </div>
+
+                <div class="metrics-bar">
+                    <div class="metric-box" style="background: #eff6ff; border-color: #bfdbfe;">
+                        <div style="font-size: 0.76rem; color: #1e3a8a; font-weight: 700; text-transform:uppercase;">Allocated Cap</div>
+                        <div class="metric-value" id="val-total" style="color: var(--primary);">$3,000</div>
+                    </div>
+                    <div class="metric-box" style="background: #fff7ed; border-color: #fed7aa;">
+                        <div style="font-size: 0.76rem; color: #9a3412; font-weight: 700; text-transform:uppercase;">Actual Spent</div>
+                        <div class="metric-value" id="val-spent" style="color: var(--accent-hover);">$2,550</div>
+                    </div>
+                    <div class="metric-box" id="remaining-container" style="background: #f0fdf4; border-color: #bbf7d0;">
+                        <div style="font-size: 0.76rem; color: #14532d; font-weight: 700; text-transform:uppercase;">Remaining Balance</div>
+                        <div class="metric-value" id="val-remaining" style="color: #16a34a;">$450</div>
+                    </div>
+                    <div class="metric-box" style="background: #f8fafc; border-color: var(--border-strong);">
+                        <div style="font-size: 0.76rem; color: var(--text-light); font-weight: 700; text-transform:uppercase;">Utilization</div>
+                        <div class="metric-value" id="val-utilization" style="color: var(--tp-navy);">0%</div>
+                    </div>
+                </div>
+
+                <div class="utilization-header">
+                    <span>Budget Consumption Progress</span>
+                    <span>Target Safe Zone &le; 85%</span>
+                </div>
+                <div class="utilization-track">
+                    <div id="budget-utilization-bar" class="utilization-fill" style="width: 0%;"></div>
+                </div>
+
+                <div id="planned-activities-note" style="display:none; font-size:0.86rem; color:var(--text-body); margin-bottom:1.25rem; background:var(--primary-tint); padding:0.75rem 1rem; border-radius:10px; border:1px solid #bfdbfe;"></div>
+
+                <h3 style="font-size: 1.08rem; color:var(--tp-navy); margin-bottom:0.25rem;">Proportional Spending Breakdown</h3>
+                <p style="font-size:0.84rem; color:var(--text-light);">Distribution across logged expenses (or planned allocations prior to spend).</p>
+
+                <div class="chart-layout">
+                    <div class="chart-wrapper">
+                        <svg width="210" height="210" viewBox="0 0 42 42" id="pie-svg" style="transform: rotate(-90deg); border-radius: 50%;"></svg>
+                        <div class="chart-center-label">
+                            <span style="font-size:0.72rem; text-transform:uppercase; font-weight:700; color:var(--text-light);">Tracked</span>
+                            <strong id="chart-center-total" style="font-size:0.98rem; color:var(--tp-navy);">--</strong>
+                        </div>
+                    </div>
+                    <div class="legend-list" id="chart-legend"></div>
+                </div>
+
+                <div id="category-breakdown-wrapper" style="display:none; margin-top:1.75rem;">
+                    <h3 style="font-size: 1.05rem; color:var(--tp-navy); margin-bottom: 0.45rem;">Category-Wise Allocated vs. Actual Spending</h3>
+                    <table class="category-table">
+                        <thead>
+                            <tr>
+                                <th>Category</th>
+                                <th>Allocated</th>
+                                <th>Actual Spent</th>
+                                <th>Remaining</th>
+                                <th>Utilization</th>
+                            </tr>
+                        </thead>
+                        <tbody id="category-breakdown-body"></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <!-- Expense Ledger -->
+        <section class="expenses-card" id="expenses-ledger-section" style="display:none;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem; border-bottom:1px solid var(--border); padding-bottom:0.9rem;">
+                <div>
+                    <h2 style="font-size:1.3rem; color:var(--tp-navy); margin:0;">Expense Ledger</h2>
+                    <p style="font-size:0.85rem; color:var(--text-light);">Record actual receipts and monitor real-time trip spending.</p>
+                </div>
+                <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                    <select id="expense-filter-category" class="expense-input" onchange="loadTripExpenses()">
+                        <option value="">All Categories</option>
+                        <option value="hotel">Hotel</option>
+                        <option value="flight">Flight</option>
+                        <option value="food">Food</option>
+                        <option value="transport">Transport</option>
+                        <option value="activities">Activities</option>
+                        <option value="shopping">Shopping</option>
+                        <option value="extra">Extra</option>
+                    </select>
+                    <select id="expense-sort-by" class="expense-input" onchange="loadTripExpenses()">
+                        <option value="expenseDate">Sort: Latest Date</option>
+                        <option value="amount">Sort: Highest Amount</option>
+                        <option value="category">Sort: Category</option>
+                    </select>
+                </div>
+            </div>
+
+            <form id="expense-form" class="expense-form-grid" onsubmit="handleSaveExpense(event)">
+                <input type="hidden" id="edit-expense-id">
+                <div class="expense-field-group">
+                    <label for="expense-category">Category</label>
+                    <select id="expense-category" class="expense-input" required>
+                        <option value="hotel">Hotel</option>
+                        <option value="flight">Flight</option>
+                        <option value="food">Food</option>
+                        <option value="transport">Transport</option>
+                        <option value="activities">Activities</option>
+                        <option value="shopping">Shopping</option>
+                        <option value="extra">Extra</option>
+                    </select>
+                </div>
+                <div class="expense-field-group">
+                    <label for="expense-description">Description</label>
+                    <input type="text" id="expense-description" class="expense-input" placeholder="e.g., Airport Express Ticket" maxlength="255" required>
+                </div>
+                <div class="expense-field-group">
+                    <label for="expense-amount">Amount (<span id="expense-currency-badge">USD</span>)</label>
+                    <input type="number" id="expense-amount" class="expense-input" min="0.01" step="0.01" placeholder="0.00" required>
+                </div>
+                <div class="expense-field-group">
+                    <label for="expense-date">Expense Date</label>
+                    <input type="date" id="expense-date" class="expense-input">
+                </div>
+                <div style="display:flex; gap:0.45rem;">
+                    <button type="submit" id="btn-save-expense" class="tp-btn-sm tp-btn-primary" style="padding:0.62rem 1rem;">+ Add Expense</button>
+                    <button type="button" id="btn-cancel-expense-edit" class="tp-btn-sm" style="display:none; padding:0.62rem 0.75rem;" onclick="resetExpenseForm()">Cancel</button>
+                </div>
+            </form>
+
+            <div id="expenses-ledger-list">
+                <div class="tp-empty-state">Select a trip to view and manage expenses.</div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="tp-footer">
+        <div class="tp-container">
+            <div class="tp-footer-bottom" style="border-top:none; padding-top:0;">
+                <span>&copy; 2026 TripPlanner 2.0 · Multi-Currency Travel Finance</span>
+                <div class="tp-trust-pills">
+                    <a href="planner.html" class="tp-trust-pill">AI Planner</a>
+                    <a href="profile.html" class="tp-trust-pill">My Profile</a>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script src="js/ui-utils.js"></script>
+    <script src="js/budget.js"></script>
+</body>
+</html>

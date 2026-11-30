@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Trip &amp; Itinerary Studio — TripPlanner</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        .planner-page-shell {
+            margin-top: var(--nav-height);
+            padding: 1.75rem clamp(1rem, 2.5vw, 2rem) 3.5rem;
+            max-width: 1420px;
+            width: 100%;
+            margin-left: auto;
+            margin-right: auto;
+        }
+
+        .planner-topbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .planner-container {
+            display: grid;
+            grid-template-columns: 390px minmax(0, 1fr);
+            gap: 1.75rem;
+            align-items: start;
+        }
+
+        .form-panel {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 1.5rem;
+            box-shadow: var(--shadow-sm);
+            position: sticky;
+            top: calc(var(--nav-height) + 18px);
+        }
+
+        .output-panel {
+            min-width: 0;
+        }
+
+        .trip-switcher-card {
+            background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+            border: 1px solid #dbeafe;
+            border-radius: 12px;
+            padding: 0.95rem 1rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .form-group {
+            margin-bottom: 0.95rem;
+        }
+
+        .form-row-2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.75rem;
+        }
+
+        .form-group label {
+            display: block;
+            font-weight: 600;
+            margin-bottom: 0.35rem;
+            font-size: 0.82rem;
+            color: var(--tp-navy);
+        }
+
+        .form-control {
+            width: 100%;
+            padding: 0.62rem 0.82rem;
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            outline: none;
+            transition: var(--transition-smooth);
+            background: var(--white);
+            color: var(--text-dark);
+        }
+
+        .form-control:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+        }
+
+        .interest-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 0.45rem;
+        }
+
+        .interest-chip {
+            border: 1px solid var(--border);
+            background: var(--bg-light);
+            padding: 0.45rem 0.55rem;
+            text-align: center;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: var(--text-body);
+            user-select: none;
+            transition: var(--transition-smooth);
+        }
+
+        .interest-chip:hover {
+            border-color: var(--primary);
+        }
+
+        .interest-chip.selected {
+            background-color: var(--primary-tint);
+            border-color: var(--primary);
+            color: var(--primary);
+            font-weight: 700;
+        }
+
+        .btn-generate {
+            width: 100%;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
+            color: var(--white);
+            border: none;
+            padding: 0.9rem;
+            border-radius: 11px;
+            font-size: 0.96rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: var(--transition-smooth);
+            margin-top: 0.65rem;
+            font-family: inherit;
+            box-shadow: 0 8px 20px rgba(29, 78, 216, 0.25);
+        }
+
+        .btn-generate:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow: 0 10px 24px rgba(29, 78, 216, 0.35);
+        }
+
+        .btn-generate:disabled {
+            opacity: 0.65;
+            cursor: not-allowed;
+        }
+
+        /* Heroic Trip Overview Card */
+        .trip-summary-header {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            margin-bottom: 1.5rem;
+            box-shadow: var(--shadow-md);
+        }
+
+        .trip-hero-banner {
+            position: relative;
+            padding: 1.65rem;
+            min-height: 165px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            background-size: cover;
+            background-position: center;
+            color: var(--white);
+        }
+
+        .trip-hero-scrim {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(135deg, rgba(11, 37, 69, 0.9) 0%, rgba(11, 37, 69, 0.65) 60%, rgba(13, 148, 136, 0.55) 100%);
+            z-index: 1;
+        }
+
+        .trip-hero-content {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .trip-kpi-strip {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 0.75rem;
+            padding: 1rem 1.5rem;
+            background: var(--white);
+            border-top: 1px solid var(--border);
+        }
+
+        .trip-kpi-cell {
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 0.65rem 0.85rem;
+        }
+
+        .trip-kpi-label {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-light);
+        }
+
+        .trip-kpi-val {
+            font-size: 0.96rem;
+            font-weight: 700;
+            color: var(--tp-navy);
+            margin-top: 0.15rem;
+        }
+
+        .inline-editor-card {
+            background: var(--white);
+            border: 1.5px solid #93c5fd;
+            border-radius: var(--radius-lg);
+            padding: 1.4rem;
+            margin-bottom: 1.5rem;
+            box-shadow: var(--shadow-md);
+            animation: tpFadeUp 0.22s ease;
+        }
+
+        /* Day Cards & Vertical Timeline */
+        .day-card {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 1.5rem;
+            margin-bottom: 1.35rem;
+            box-shadow: var(--shadow-sm);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .day-card:hover {
+            border-color: #cbd5e1;
+            box-shadow: var(--shadow-md);
+        }
+
+        .day-header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            flex-wrap: wrap;
+            gap: 0.85rem;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 0.95rem;
+            margin-bottom: 1.15rem;
+        }
+
+        .day-heading-wrap {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.85rem;
+        }
+
+        .day-number-badge {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%);
+            color: var(--white);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-weight: 800;
+            font-size: 0.95rem;
+            flex-shrink: 0;
+        }
+
+        .day-title {
+            color: var(--tp-navy);
+            font-size: 1.18rem;
+            margin: 0;
+        }
+
+        .day-actions-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.4rem;
+        }
+
+        .timeline-list {
+            position: relative;
+            padding-left: 1.25rem;
+            border-left: 2px solid #e2e8f0;
+            margin-left: 0.45rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.85rem;
+        }
+
+        .timeline-item {
+            position: relative;
+            display: grid;
+            grid-template-columns: 118px 1fr auto;
+            gap: 0.9rem;
+            padding: 0.95rem 1.05rem;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--bg-light);
+            align-items: start;
+            transition: var(--transition-smooth);
+        }
+
+        .timeline-item::before {
+            content: '';
+            position: absolute;
+            left: -1.67rem;
+            top: 1.15rem;
+            width: 11px;
+            height: 11px;
+            border-radius: 50%;
+            background: var(--accent);
+            border: 2px solid var(--white);
+            box-shadow: 0 0 0 2px #fed7aa;
+        }
+
+        .timeline-item:hover {
+            background: var(--white);
+            border-color: #93c5fd;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .timeline-time {
+            font-weight: 700;
+            color: var(--accent-hover);
+            font-size: 0.82rem;
+            background: #ffedd5;
+            padding: 0.28rem 0.55rem;
+            border-radius: 8px;
+            text-align: center;
+        }
+
+        .activity-cat-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            padding: 0.2rem 0.55rem;
+            border-radius: 999px;
+            background: var(--primary-tint);
+            color: var(--primary);
+        }
+
+        .activity-meta-line {
+            font-size: 0.82rem;
+            color: var(--text-light);
+            margin-top: 0.35rem;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.85rem;
+        }
+
+        .placeholder-message {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-xl);
+            text-align: center;
+            color: var(--text-light);
+            padding: 3rem 2rem;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .placeholder-steps {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1rem;
+            margin-top: 2rem;
+            text-align: left;
+        }
+
+        .placeholder-step-card {
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1rem;
+        }
+
+        .multi-dest-box {
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 0.9rem;
+            margin-bottom: 1rem;
+            position: relative;
+        }
+
+        .planner-suggest-dropdown {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 100%;
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: var(--shadow-lg);
+            z-index: 1200;
+            display: none;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+
+        .planner-suggest-row {
+            padding: 0.65rem 0.85rem;
+            border-bottom: 1px solid #f1f5f9;
+            cursor: pointer;
+            font-size: 0.84rem;
+        }
+
+        .planner-suggest-row:hover {
+            background: var(--primary-tint);
+        }
+
+        .stop-item-pill {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.45rem;
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            padding: 0.45rem 0.65rem;
+            font-size: 0.82rem;
+            margin-top: 0.45rem;
+        }
+
+        .trip-route-card {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 1.15rem 1.35rem;
+            margin-bottom: 1.4rem;
+            box-shadow: var(--shadow-sm);
+        }
+
+        @media (max-width: 1080px) {
+            .planner-container {
+                grid-template-columns: 1fr;
+            }
+            .form-panel {
+                position: static;
+            }
+            .trip-kpi-strip {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        @media (max-width: 640px) {
+            .form-row-2,
+            .trip-kpi-strip,
+            .placeholder-steps {
+                grid-template-columns: 1fr;
+            }
+            .timeline-list {
+                padding-left: 0;
+                border-left: none;
+                margin-left: 0;
+            }
+            .timeline-item::before {
+                display: none;
+            }
+            .timeline-item {
+                grid-template-columns: 1fr;
+            }
+            .timeline-time {
+                justify-self: start;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar">
+        <a href="index.html" class="logo">
+            <span class="logo-mark" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+            </span>
+            Trip<span>Planner</span>
+        </a>
+        <ul class="nav-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="search.html">Destinations</a></li>
+            <li><a href="planner.html" class="active">AI Planner</a></li>
+            <li><a href="budget.html">Budget</a></li>
+            <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
+            <li><a href="map.html">Map</a></li>
+            <li><a href="chatbot.html">AI Chatbot</a></li>
+            <li><a href="profile.html">Profile</a></li>
+        </ul>
+        <div class="nav-auth">
+            <a href="login.html" class="btn-login">Login</a>
+            <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+        </div>
+    </nav>
+
+    <div class="planner-page-shell">
+        <div class="planner-topbar">
+            <div>
+                <span class="tp-eyebrow tp-eyebrow-blue">AI Itinerary Studio</span>
+                <h1 class="tp-section-title" style="font-size:clamp(1.5rem, 2.5vw, 2rem);">Trip &amp; Day Planner Workspace</h1>
+            </div>
+            <div style="display:flex; gap:0.65rem; flex-wrap:wrap;">
+                <a href="search.html" class="tp-btn-sm">Browse Destinations</a>
+                <a href="budget.html" class="tp-btn-sm">Open Budget Ledger</a>
+            </div>
+        </div>
+
+        <div class="planner-container">
+            <!-- Left Trip Setup & Selector Card -->
+            <aside class="form-panel">
+                <div class="trip-switcher-card" id="trip-switcher-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+                        <label for="saved-trips-select" style="font-size:0.84rem; font-weight:700; color:var(--tp-navy);">Saved Trips</label>
+                        <button type="button" id="btn-new-trip-mode" class="tp-btn-sm tp-btn-primary" onclick="startNewTripMode()">+ New Trip</button>
+                    </div>
+                    <select id="saved-trips-select" class="form-control" onchange="handleTripSelectionChange(this.value)">
+                        <option value="">-- Create New Trip --</option>
+                    </select>
+                </div>
+
+                <h2 id="trip-form-heading" style="margin-bottom: 0.85rem; font-size: 1.18rem; color: var(--tp-navy);">Create New Trip</h2>
+
+                <div class="multi-dest-box" id="multi-dest-builder-box">
+                    <label for="planner-global-place-search" style="display:block; font-weight:700; font-size:0.8rem; color:var(--tp-navy); margin-bottom:0.35rem;">
+                        Worldwide Multi-Destination Stops
+                    </label>
+                    <div style="position:relative;">
+                        <input type="text" id="planner-global-place-search" class="form-control" placeholder="Add city or landmark (e.g., Tokyo, Kyoto, Osaka)..." autocomplete="off">
+                        <div id="planner-place-suggestions" class="planner-suggest-dropdown"></div>
+                    </div>
+                    <div id="multi-dest-stops-list"></div>
+                </div>
+
+                <form id="itineraryForm" onsubmit="generateItinerary(event)">
+                    <div class="form-group">
+                        <label for="trip-name-input">Trip Name</label>
+                        <input type="text" id="trip-name-input" class="form-control" placeholder="e.g., Kyoto Autumn Escape" maxlength="150" required>
+                    </div>
+
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="dest-input">Destination City</label>
+                            <input type="text" id="dest-input" class="form-control" placeholder="Where to?" maxlength="150" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="country-input">Country</label>
+                            <input type="text" id="country-input" class="form-control" placeholder="e.g., Japan" maxlength="100" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="start-date-input">Start Date</label>
+                            <input type="date" id="start-date-input" class="form-control">
+                        </div>
+                        <div class="form-group">
+                            <label for="end-date-input">End Date</label>
+                            <input type="date" id="end-date-input" class="form-control">
+                        </div>
+                    </div>
+
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="days-input">Duration (Days)</label>
+                            <input type="number" id="days-input" class="form-control" min="1" max="30" value="3" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="travellers-input">Travellers</label>
+                            <input type="number" id="travellers-input" class="form-control" min="1" max="50" value="1" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="budget-input">Budget Tier</label>
+                            <select id="budget-input" class="form-control">
+                                <option value="budget">Value / Budget</option>
+                                <option value="moderate" selected>Comfort / Moderate</option>
+                                <option value="luxury">Premium / Luxury</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="type-input">Travel Dynamic</label>
+                            <select id="type-input" class="form-control">
+                                <option value="Solo">Solo Traveler</option>
+                                <option value="Family">Family Outing</option>
+                                <option value="Couple">Romantic Couple</option>
+                                <option value="Friends">Group Friends</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="estimated-budget-input">Est. Budget</label>
+                            <input type="number" id="estimated-budget-input" class="form-control" min="0" step="0.01" value="1500">
+                        </div>
+                        <div class="form-group">
+                            <label for="currency-input">Currency</label>
+                            <select id="currency-input" class="form-control">
+                                <option value="USD" selected>USD</option>
+                                <option value="EUR">EUR</option>
+                                <option value="GBP">GBP</option>
+                                <option value="INR">INR</option>
+                                <option value="JPY">JPY</option>
+                                <option value="CHF">CHF</option>
+                                <option value="AUD">AUD</option>
+                                <option value="CAD">CAD</option>
+                                <option value="AED">AED</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="status-input">Trip Status</label>
+                        <select id="status-input" class="form-control">
+                            <option value="ACTIVE" selected>Active</option>
+                            <option value="DRAFT">Draft</option>
+                            <option value="COMPLETED">Completed</option>
+                            <option value="CANCELLED">Cancelled</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Personal Target Interests</label>
+                        <div class="interest-grid">
+                            <div class="interest-chip" onclick="toggleInterest(this)">Foodie Exploration</div>
+                            <div class="interest-chip" onclick="toggleInterest(this)">Thrill Adventure</div>
+                            <div class="interest-chip" onclick="toggleInterest(this)">High Street Retail</div>
+                            <div class="interest-chip" onclick="toggleInterest(this)">Eco Nature</div>
+                            <div class="interest-chip" onclick="toggleInterest(this)">Historic Sites</div>
+                            <div class="interest-chip" onclick="toggleInterest(this)">Beach Relaxation</div>
+                        </div>
+                    </div>
+
+                    <button type="submit" id="btn-save-trip" class="btn-generate">Create Trip &amp; Itinerary</button>
+                    <button type="button" id="btn-delete-trip" class="tp-btn-sm tp-btn-danger" style="width:100%; justify-content:center; margin-top:0.6rem; padding:0.7rem; display:none;" onclick="handleDeleteActiveTrip()">Delete Selected Trip</button>
+                </form>
+            </aside>
+
+            <!-- Right Itinerary Workspace -->
+            <main class="output-panel" id="output-canvas">
+                <div id="planner-feedback-banner" class="tp-banner"></div>
+                <div id="planner-auth-banner" class="tp-banner tp-banner-info" style="display:none;">
+                    Sign in to save trips, reorder days, build day-by-day activities, and sync everything securely with PostgreSQL.
+                    <a href="login.html?redirect=planner.html" style="font-weight:700; text-decoration:underline; margin-left:6px;">Sign In / Register →</a>
+                </div>
+
+                <div id="active-trip-workspace" style="display:none;">
+                    <div class="trip-summary-header" id="active-trip-header"></div>
+
+                    <div class="trip-route-card" id="trip-route-stops-card" style="display:none;"></div>
+
+                    <!-- Inline Add / Edit Day Form -->
+                    <div id="day-editor-panel" class="inline-editor-card" style="display:none;">
+                        <h3 id="day-editor-heading" style="font-size:1.08rem; color:var(--tp-navy); margin-bottom:0.9rem;">Add Itinerary Day</h3>
+                        <form id="day-editor-form" onsubmit="handleSaveDay(event)">
+                            <input type="hidden" id="edit-day-id">
+                            <input type="hidden" id="day-lat-input">
+                            <input type="hidden" id="day-lng-input">
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label for="day-title-input">Day Title</label>
+                                    <input type="text" id="day-title-input" class="form-control" placeholder="e.g., Historic Old Town" maxlength="150" required>
+                                </div>
+                                <div class="form-group">
+                                    <label for="day-date-input">Date (Optional)</label>
+                                    <input type="date" id="day-date-input" class="form-control">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="day-desc-input">Notes / Summary</label>
+                                <input type="text" id="day-desc-input" class="form-control" placeholder="Overview for this day..." maxlength="2000">
+                            </div>
+                            <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+                                <button type="button" class="tp-btn-sm" onclick="closeDayEditor()">Cancel</button>
+                                <button type="submit" id="btn-submit-day" class="tp-btn-sm tp-btn-primary">Save Day</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- Inline Add / Edit Activity Form -->
+                    <div id="activity-editor-panel" class="inline-editor-card" style="display:none;">
+                        <h3 id="activity-editor-heading" style="font-size:1.08rem; color:var(--tp-navy); margin-bottom:0.9rem;">Add Activity</h3>
+                        <form id="activity-editor-form" onsubmit="handleSaveActivity(event)">
+                            <input type="hidden" id="act-parent-day-id">
+                            <input type="hidden" id="edit-activity-id">
+                            <input type="hidden" id="act-lat-input">
+                            <input type="hidden" id="act-lng-input">
+                            <div class="form-group" style="position:relative;">
+                                <label for="act-geo-lookup">Quick Global Place Autocomplete (Optional)</label>
+                                <input type="text" id="act-geo-lookup" class="form-control" placeholder="Search Eiffel Tower, Lalbagh Botanical Garden, Fushimi Inari..." autocomplete="off">
+                                <div id="act-geo-suggestions" class="planner-suggest-dropdown"></div>
+                            </div>
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label for="act-name-input">Activity Name</label>
+                                    <input type="text" id="act-name-input" class="form-control" placeholder="e.g., Louvre Museum Visit" maxlength="150" required>
+                                </div>
+                                <div class="form-group">
+                                    <label for="act-category-input">Category</label>
+                                    <select id="act-category-input" class="form-control">
+                                        <option value="sight">Sightseeing</option>
+                                        <option value="tourism">Tourism</option>
+                                        <option value="dining">Dining</option>
+                                        <option value="lodging">Lodging</option>
+                                        <option value="transit">Transit</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label for="act-start-input">Start Time</label>
+                                    <input type="time" id="act-start-input" class="form-control">
+                                </div>
+                                <div class="form-group">
+                                    <label for="act-end-input">End Time</label>
+                                    <input type="time" id="act-end-input" class="form-control">
+                                </div>
+                            </div>
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label for="act-location-input">Location</label>
+                                    <input type="text" id="act-location-input" class="form-control" placeholder="Address or neighborhood" maxlength="255">
+                                </div>
+                                <div class="form-group">
+                                    <label for="act-cost-input">Estimated Cost (<span id="act-currency-label">USD</span>)</label>
+                                    <input type="number" id="act-cost-input" class="form-control" min="0" step="0.01" value="0">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="act-desc-input">Notes / Description</label>
+                                <input type="text" id="act-desc-input" class="form-control" placeholder="Booking notes, tips..." maxlength="2000">
+                            </div>
+                            <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+                                <button type="button" class="tp-btn-sm" onclick="closeActivityEditor()">Cancel</button>
+                                <button type="submit" id="btn-submit-activity" class="tp-btn-sm tp-btn-primary">Save Activity</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- Day Cards Container -->
+                    <div id="itinerary-days-container"></div>
+                </div>
+
+                <div class="placeholder-message" id="canvas-placeholder">
+                    <div class="tp-sticker tp-float" style="margin-bottom:1rem; color:var(--primary);" aria-hidden="true">
+                        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+                    </div>
+                    <h2 style="color:var(--tp-navy); font-size:1.45rem; margin-bottom:0.45rem;">Your Interactive Itinerary Studio Awaits</h2>
+                    <p style="max-width:520px; margin:0 auto;">Select a saved trip from the selector or configure your next trip details on the left to generate a day-by-day timeline.</p>
+
+                    <div class="placeholder-steps">
+                        <div class="placeholder-step-card">
+                            <strong style="color:var(--primary); font-size:0.86rem;">1. Define Destination</strong>
+                            <p style="font-size:0.82rem; margin-top:0.25rem;">Set city, travel dates, budget cap, and party size.</p>
+                        </div>
+                        <div class="placeholder-step-card">
+                            <strong style="color:var(--secondary); font-size:0.86rem;">2. Organize Days</strong>
+                            <p style="font-size:0.82rem; margin-top:0.25rem;">Add custom day themes and reorder schedule order anytime.</p>
+                        </div>
+                        <div class="placeholder-step-card">
+                            <strong style="color:var(--accent); font-size:0.86rem;">3. Schedule &amp; Budget</strong>
+                            <p style="font-size:0.82rem; margin-top:0.25rem;">Pin timings, activity costs, and track spending live.</p>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <footer class="tp-footer">
+        <div class="tp-container">
+            <div class="tp-footer-bottom" style="border-top:none; padding-top:0;">
+                <span>&copy; 2026 TripPlanner 2.0 · AI Itinerary Studio</span>
+                <div class="tp-trust-pills">
+                    <a href="search.html" class="tp-trust-pill">Destinations</a>
+                    <a href="budget.html" class="tp-trust-pill">Budget Ledger</a>
+                    <a href="profile.html" class="tp-trust-pill">My Profile</a>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script src="js/ui-utils.js"></script>
+    <script src="js/planner.js"></script>
+</body>
+</html>
