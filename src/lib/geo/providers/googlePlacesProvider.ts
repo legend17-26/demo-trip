@@ -5,6 +5,7 @@ import {
   GeoSearchOptions,
   NormalizedPlace,
 } from "@/lib/geo/types";
+import { buildOpenStreetMapUrl, isValidCoordinate } from "@/lib/geo/coordinates";
 
 /**
  * Adapter for Google Places API (New).
@@ -64,7 +65,7 @@ export class GooglePlacesGeoProvider implements GeoProvider {
     };
 
     return (json.places || [])
-      .filter((p) => p.location)
+      .filter((p) => isValidCoordinate(p.location?.latitude, p.location?.longitude))
       .map((p) => {
         const comps = p.addressComponents || [];
         const countryComp = comps.find((c) => c.types?.includes("country"));
@@ -89,7 +90,7 @@ export class GooglePlacesGeoProvider implements GeoProvider {
           subcategory: p.types?.[0] || null,
           description: p.formattedAddress || null,
           imageUrl: null,
-          mapUrl: `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lng.toFixed(5)}#map=15/${lat.toFixed(5)}/${lng.toFixed(5)}`,
+          mapUrl: buildOpenStreetMapUrl(lat, lng, 15),
         };
       });
   }

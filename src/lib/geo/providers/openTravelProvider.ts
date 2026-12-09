@@ -3,13 +3,30 @@ import {
   GeoDiscoverOptions,
   GeoDiscoverResult,
   GeoProvider,
+  GeoReverseOptions,
   GeoSearchOptions,
   NormalizedPlace,
   PlaceKind,
+  ReverseGeocodeResult,
 } from "@/lib/geo/types";
-import { computeDistanceMeters } from "@/lib/images/relevance";
-import { rankAutocompletePlaces } from "@/lib/geo/autocompleteRelevance";
-import { searchCountries } from "@/lib/geo/countryDirectory";
+import {
+  buildOpenStreetMapUrl,
+  calculateDistanceKm,
+  geoJsonToLatLng,
+  isValidCoordinate,
+} from "@/lib/geo/coordinates";
+import {
+  isValidAutocompleteCoordinate,
+  normalizePlaceType,
+  parseAutocompleteQuery,
+  rankAutocompletePlaces,
+} from "@/lib/geo/autocompleteRelevance";
+import {
+  getCountryByCode,
+  searchCountries,
+  searchGlobalCities,
+  searchGlobalStates,
+} from "@/lib/geo/countryDirectory";
 
 const USER_AGENT = "TripPlannerApp/2.0 (https://tripplanner.local; contact@tripplanner.local)";
 
@@ -121,8 +138,7 @@ function roundDistanceKm(
   targetLat: number,
   targetLng: number
 ): number {
-  const meters = computeDistanceMeters(originLat, originLng, targetLat, targetLng);
-  return Math.round((meters / 1000) * 10) / 10;
+  return calculateDistanceKm(originLat, originLng, targetLat, targetLng);
 }
 
 function isNonTouristBusiness(feature: PhotonFeature): boolean {
@@ -172,6 +188,12 @@ function classifyOsmKind(osmKey?: string, osmValue?: string, osmType?: string): 
   if (val.includes("hotel") || val.includes("hostel") || val.includes("resort") || val.includes("guest_house")) {
     return "lodging";
   }
+  if (key === "shop" || val === "mall" || val === "marketplace" || val === "department_store" || val === "souvenir") {
+    return "shopping";
+  }
+  if (val === "cinema" || val === "theatre" || val === "arts_centre" || val === "nightclub" || val === "stadium") {
+    return "entertainment";
+  }
   if (key === "tourism") return "attraction";
   return "place";
 }
@@ -210,8 +232,19 @@ function matchesDiscoveryCategory(place: NormalizedPlace, filter: DiscoveryCateg
   const cat = place.category;
   if (filter === "food") return cat === "food";
   if (filter === "lodging") return cat === "lodging";
+  if (filter === "shopping") return cat === "shopping";
+  if (filter === "entertainment") return cat === "entertainment" || cat === "family";
   // Commercial places must never appear in general tourist attraction categories
-  if (cat === "food" || cat === "lodging" || cat === "country" || cat === "region" || cat === "city" || cat === "locality") {
+  if (
+    cat === "food" ||
+    cat === "lodging" ||
+    cat === "shopping" ||
+    cat === "entertainment" ||
+    cat === "country" ||
+    cat === "region" ||
+    cat === "city" ||
+    cat === "locality"
+  ) {
     return false;
   }
 
@@ -241,12 +274,11 @@ function matchesDiscoveryCategory(place: NormalizedPlace, filter: DiscoveryCateg
 }
 
 function buildPhotonPlace(feature: PhotonFeature): NormalizedPlace | null {
-  const coords = feature.geometry?.coordinates;
+  const parsedCoords = geoJsonToLatLng(feature.geometry?.coordinates);
   const props = feature.properties;
-  if (!coords || coords.length < 2 || !props) return null;
+  if (!parsedCoords || !props) return null;
 
-  const [lng, lat] = coords;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const { latitude: lat, longitude: lng } = parsedCoords;
 
   const city = props.city || props.town || props.village || props.locality || null;
   const name = props.name || city || props.state || props.country;
@@ -302,139 +334,254 @@ export class OpenTravelGeoProvider implements GeoProvider {
   readonly cacheable = true;
 
   async searchPlacesAutocomplete(options: GeoSearchOptions): Promise<NormalizedPlace[]> {
-    const query = options.query.trim();
+    const parsed = parseAutocompleteQuery(options.query, {
+      countryCode: options.countryCode,
+      worldwide: options.worldwide,
+    });
     const limit = Math.min(8, Math.max(1, options.limit || 8));
 
     const photonUrl = new URL("https://photon.komoot.io/api/");
-    photonUrl.searchParams.set("q", query);
-    photonUrl.searchParams.set("limit", String(Math.min(16, limit * 2)));
+    photonUrl.searchParams.set("q", parsed.rawQuery);
+    photonUrl.searchParams.set("limit", String(Math.min(18, limit * 2)));
     photonUrl.searchParams.set("lang", "en");
     if (options.latitude !== undefined && options.longitude !== undefined) {
       photonUrl.searchParams.set("lat", String(options.latitude));
       photonUrl.searchParams.set("lon", String(options.longitude));
     }
 
-    const omUrl = new URL("https://geocoding-api.open-meteo.com/v1/search");
-    omUrl.searchParams.set("name", query);
-    omUrl.searchParams.set("count", String(Math.min(16, limit * 2)));
-    omUrl.searchParams.set("language", "en");
-    omUrl.searchParams.set("format", "json");
+    const fetchOpenMeteo = async (countryFilter?: string, count = 16): Promise<NormalizedPlace[]> => {
+      const omUrl = new URL("https://geocoding-api.open-meteo.com/v1/search");
+      omUrl.searchParams.set("name", parsed.placeQuery);
+      omUrl.searchParams.set("count", String(count));
+      omUrl.searchParams.set("language", "en");
+      omUrl.searchParams.set("format", "json");
+      if (countryFilter) {
+        omUrl.searchParams.set("countryCode", countryFilter.toUpperCase());
+      }
 
-    // Parallel fetch with strict 1800ms timeouts - slow provider never blocks autocomplete
-    const [photonSettled, omSettled] = await Promise.allSettled([
-      fetchWithTimeout(photonUrl.toString(), 1800).then(async (res) => {
+      const res = await fetchWithTimeout(omUrl.toString(), 5000);
+      if (!res.ok) return [];
+      const omJson = (await res.json()) as {
+        results?: Array<{
+          id: number;
+          name: string;
+          latitude: number;
+          longitude: number;
+          country?: string;
+          country_code?: string;
+          admin1?: string;
+          admin2?: string;
+          feature_code?: string;
+          population?: number;
+        }>;
+      };
+
+      const places: NormalizedPlace[] = [];
+      for (const item of omJson.results || []) {
+        if (!isValidAutocompleteCoordinate(item.latitude, item.longitude)) continue;
+        const cc = (item.country_code || "").toUpperCase();
+        const countryName = item.country || getCountryByCode(cc)?.name || "";
+        if (!countryName) continue;
+
+        const fc = (item.feature_code || "").toUpperCase();
+        const pop = typeof item.population === "number" && Number.isFinite(item.population) ? item.population : null;
+        const isState = fc === "ADM1";
+        const isCountry = fc.startsWith("PCL");
+        const isRegion = fc === "ADM2" || fc === "ADM3";
+        const category: PlaceKind = isCountry
+          ? "country"
+          : isState || isRegion
+            ? "region"
+            : fc === "PPL" && (!pop || pop < 15000)
+              ? "locality"
+              : "city";
+
+        const regionVal = isCountry ? null : item.admin1 || item.admin2 || null;
+        const cityVal = isCountry || isState || isRegion ? null : item.name;
+        const parts = Array.from(new Set([item.name, regionVal, countryName].filter(Boolean)));
+
+        const normalized: NormalizedPlace = {
+          placeId: `openmeteo:${item.id}`,
+          provider: "opentravel",
+          name: item.name,
+          displayName: parts.join(", "),
+          country: countryName,
+          countryCode: cc,
+          region: regionVal,
+          city: cityVal,
+          formattedAddress: parts.join(", "),
+          latitude: item.latitude,
+          longitude: item.longitude,
+          category,
+          subcategory: fc || null,
+          featureCode: fc || null,
+          population: pop,
+          description: parts.join(", "),
+          imageUrl: null,
+          mapUrl: buildOpenStreetMapUrl(item.latitude, item.longitude, isState ? 9 : 12),
+        };
+        normalized.placeType = normalizePlaceType(normalized);
+        places.push(normalized);
+      }
+      return places;
+    };
+
+    const requests: Array<Promise<NormalizedPlace[]>> = [
+      fetchWithTimeout(photonUrl.toString(), 4500).then(async (res) => {
         if (!res.ok) return [];
         const json = (await res.json()) as { features?: PhotonFeature[] };
         const places: NormalizedPlace[] = [];
         for (const f of json.features || []) {
           const p = buildPhotonPlace(f);
-          if (p) places.push(p);
+          if (p && isValidAutocompleteCoordinate(p.latitude, p.longitude)) {
+            if (!p.country && p.countryCode) {
+              p.country = getCountryByCode(p.countryCode)?.name || "";
+            }
+            p.placeType = normalizePlaceType(p);
+            places.push(p);
+          }
         }
         return places;
       }),
-      fetchWithTimeout(omUrl.toString(), 1800).then(async (res) => {
-        if (!res.ok) return [];
-        const omJson = (await res.json()) as {
-          results?: Array<{
-            id: number;
-            name: string;
-            latitude: number;
-            longitude: number;
-            country?: string;
-            country_code?: string;
-            admin1?: string;
-            feature_code?: string;
-          }>;
-        };
-        const places: NormalizedPlace[] = [];
-        for (const item of omJson.results || []) {
-          const cc = (item.country_code || "").toUpperCase();
-          const parts = [item.name, item.admin1, item.country].filter(Boolean);
-          places.push({
-            placeId: `openmeteo:${item.id}`,
-            provider: "opentravel",
-            name: item.name,
-            displayName: parts.join(", "),
-            country: item.country || cc,
-            countryCode: cc,
-            region: item.admin1 || null,
-            city: item.name,
-            formattedAddress: parts.join(", "),
-            latitude: item.latitude,
-            longitude: item.longitude,
-            category: item.feature_code?.startsWith("PCL") ? "country" : "city",
-            subcategory: item.feature_code || null,
-            description: parts.join(", "),
-            imageUrl: null,
-            mapUrl: `https://www.openstreetmap.org/?mlat=${item.latitude.toFixed(5)}&mlon=${item.longitude.toFixed(5)}#map=12/${item.latitude.toFixed(5)}/${item.longitude.toFixed(5)}`,
-          });
-        }
-        return places;
-      }),
-    ]);
+    ];
 
+    if (parsed.explicitCountryCode) {
+      requests.push(fetchOpenMeteo(parsed.explicitCountryCode, 16));
+    } else if (!parsed.worldwide && parsed.preferredCountryCode) {
+      requests.push(fetchOpenMeteo(undefined, 18));
+      requests.push(fetchOpenMeteo(parsed.preferredCountryCode, 10));
+    } else {
+      requests.push(fetchOpenMeteo(undefined, 20));
+    }
+
+    const settled = await Promise.allSettled(requests);
     const collected: NormalizedPlace[] = [];
-    if (photonSettled.status === "fulfilled") {
-      collected.push(...photonSettled.value);
-    }
-    if (omSettled.status === "fulfilled") {
-      collected.push(...omSettled.value);
+    for (const s of settled) {
+      if (s.status === "fulfilled" && Array.isArray(s.value)) {
+        collected.push(...s.value);
+      }
     }
 
-    // Offline / Instant Fallback if external providers return 0 results
-    if (collected.length === 0) {
-      const countryMatches = searchCountries(query);
+    // Resilient ISO city fallback when external OpenTravel APIs time out or return 0 city matches
+    const hasExactExternalCity = collected.some(
+      (p) =>
+        (p.placeType === "city" || p.category === "city") &&
+        p.name.trim().toLowerCase() === parsed.placeQuery.trim().toLowerCase()
+    );
+    if (!hasExactExternalCity) {
+      const isoCities = searchGlobalCities(
+        parsed.placeQuery,
+        parsed.explicitCountryCode || undefined,
+        8
+      );
+      for (const ct of isoCities) {
+        if (!isValidAutocompleteCoordinate(ct.latitude, ct.longitude)) continue;
+        const parts = Array.from(new Set([ct.name, ct.stateName, ct.countryName].filter(Boolean)));
+        collected.push({
+          placeId: `iso:city:${ct.countryCode}:${ct.stateCode}:${ct.name.toLowerCase().replace(/\s+/g, "_")}`,
+          provider: "opentravel",
+          name: ct.name,
+          displayName: parts.join(", "),
+          country: ct.countryName,
+          countryCode: ct.countryCode,
+          region: ct.stateName || null,
+          city: ct.name,
+          formattedAddress: parts.join(", "),
+          latitude: ct.latitude,
+          longitude: ct.longitude,
+          category: "city",
+          placeType: "city",
+          subcategory: "city",
+          featureCode: "PPL",
+          importance: 0.45,
+          description: parts.join(", "),
+          imageUrl: null,
+          mapUrl: buildOpenStreetMapUrl(ct.latitude, ct.longitude, 12),
+        });
+      }
+    }
+
+    // Enrich with ISO 3166 states & countries from existing countryDirectory
+    // (Open-Meteo only indexes populated places, omitting states like Goa, Karnataka, California, etc.)
+    const isoStates = searchGlobalStates(
+      parsed.placeQuery,
+      parsed.explicitCountryCode || undefined,
+      6
+    );
+    for (const st of isoStates) {
+      if (st.latitude === null || st.longitude === null) continue;
+      if (!isValidAutocompleteCoordinate(st.latitude, st.longitude)) continue;
+      const addr = `${st.name}, ${st.countryName}`;
+      collected.push({
+        placeId: `iso:state:${st.countryCode}:${st.isoCode}`,
+        provider: "opentravel",
+        name: st.name,
+        displayName: addr,
+        country: st.countryName,
+        countryCode: st.countryCode,
+        region: st.name,
+        city: null,
+        formattedAddress: addr,
+        latitude: st.latitude,
+        longitude: st.longitude,
+        category: "region",
+        placeType: "state",
+        subcategory: "state",
+        featureCode: "ADM1",
+        importance: 0.72,
+        description: `${st.name}, ${st.countryName}`,
+        imageUrl: null,
+        mapUrl: buildOpenStreetMapUrl(st.latitude, st.longitude, 9),
+      });
+    }
+
+    if (!parsed.explicitCountryCode) {
+      const countryMatches = searchCountries(parsed.placeQuery).filter((c) => {
+        const qLower = parsed.placeQuery.toLowerCase();
+        return c.name.toLowerCase().startsWith(qLower) || c.isoCode.toLowerCase() === qLower;
+      });
       for (const c of countryMatches.slice(0, 3)) {
-        if (c.latitude !== null && c.longitude !== null) {
-          collected.push({
-            placeId: `country:${c.isoCode}`,
-            provider: "offline",
-            name: c.name,
-            displayName: `${c.flag ? c.flag + " " : ""}${c.name}`,
-            country: c.name,
-            countryCode: c.isoCode,
-            region: null,
-            city: null,
-            formattedAddress: c.name,
-            latitude: c.latitude,
-            longitude: c.longitude,
-            category: "country",
-            subcategory: null,
-            description: `${c.name} (${c.isoCode})`,
-            imageUrl: null,
-            mapUrl: `https://www.openstreetmap.org/?mlat=${c.latitude.toFixed(5)}&mlon=${c.longitude.toFixed(5)}#map=6/${c.latitude.toFixed(5)}/${c.longitude.toFixed(5)}`,
-          });
-        }
+        if (c.latitude === null || c.longitude === null) continue;
+        if (!isValidAutocompleteCoordinate(c.latitude, c.longitude)) continue;
+        collected.push({
+          placeId: `iso:country:${c.isoCode}`,
+          provider: "opentravel",
+          name: c.name,
+          displayName: c.name,
+          country: c.name,
+          countryCode: c.isoCode,
+          region: null,
+          city: null,
+          formattedAddress: c.name,
+          latitude: c.latitude,
+          longitude: c.longitude,
+          category: "country",
+          placeType: "country",
+          subcategory: "country",
+          featureCode: "PCLI",
+          importance: 0.85,
+          description: `${c.name} (${c.isoCode})`,
+          imageUrl: null,
+          mapUrl: buildOpenStreetMapUrl(c.latitude, c.longitude, 5),
+        });
       }
     }
 
-    // Deduplicate and filter by countryCode if requested
-    const seen = new Set<string>();
-    const deduped: NormalizedPlace[] = [];
-    for (const p of collected) {
-      if (
-        options.countryCode &&
-        p.countryCode &&
-        p.countryCode !== options.countryCode.toUpperCase()
-      ) {
-        continue;
-      }
-      const key = `${p.name.toLowerCase()}|${p.latitude.toFixed(2)}|${p.longitude.toFixed(2)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      deduped.push(p);
-    }
-
-    // Apply strict relevance ranking (exact, prefix, Gokarna destination priority)
-    const ranked = rankAutocompletePlaces(deduped, query);
+    const ranked = rankAutocompletePlaces(collected, options.query, {
+      countryCode: options.countryCode,
+      worldwide: options.worldwide,
+    });
     return ranked.slice(0, limit);
   }
 
   async searchPlaces(options: GeoSearchOptions): Promise<NormalizedPlace[]> {
-    const query = options.query.trim();
+    const parsed = parseAutocompleteQuery(options.query, {
+      countryCode: options.countryCode,
+      worldwide: options.worldwide,
+    });
     const limit = Math.min(25, Math.max(1, options.limit || 12));
     const url = new URL("https://photon.komoot.io/api/");
-    url.searchParams.set("q", query);
+    url.searchParams.set("q", parsed.rawQuery);
     url.searchParams.set("limit", String(Math.min(35, limit * 2)));
     url.searchParams.set("lang", "en");
     if (options.latitude !== undefined && options.longitude !== undefined) {
@@ -442,8 +589,7 @@ export class OpenTravelGeoProvider implements GeoProvider {
       url.searchParams.set("lon", String(options.longitude));
     }
 
-    const results: NormalizedPlace[] = [];
-    const seenKeys = new Set<string>();
+    const collected: NormalizedPlace[] = [];
 
     try {
       const res = await fetchWithTimeout(url.toString(), 6500);
@@ -451,32 +597,28 @@ export class OpenTravelGeoProvider implements GeoProvider {
         const json = (await res.json()) as { features?: PhotonFeature[] };
         for (const f of json.features || []) {
           const normalized = buildPhotonPlace(f);
-          if (!normalized) continue;
-          if (
-            options.countryCode &&
-            normalized.countryCode &&
-            normalized.countryCode !== options.countryCode.toUpperCase()
-          ) {
-            continue;
+          if (!normalized || !isValidAutocompleteCoordinate(normalized.latitude, normalized.longitude)) continue;
+          if (!normalized.country && normalized.countryCode) {
+            normalized.country = getCountryByCode(normalized.countryCode)?.name || "";
           }
-          const dedupeKey = `${normalized.name.toLowerCase()}|${normalized.latitude.toFixed(3)}|${normalized.longitude.toFixed(3)}`;
-          if (seenKeys.has(dedupeKey)) continue;
-          seenKeys.add(dedupeKey);
-          results.push(normalized);
-          if (results.length >= limit) break;
+          normalized.placeType = normalizePlaceType(normalized);
+          collected.push(normalized);
         }
       }
     } catch (err) {
       console.warn("Photon search request failed:", err);
     }
 
-    if (results.length < Math.min(4, limit)) {
+    if (collected.length < Math.min(6, limit)) {
       try {
         const omUrl = new URL("https://geocoding-api.open-meteo.com/v1/search");
-        omUrl.searchParams.set("name", query);
-        omUrl.searchParams.set("count", String(limit));
+        omUrl.searchParams.set("name", parsed.placeQuery);
+        omUrl.searchParams.set("count", String(Math.max(limit, 16)));
         omUrl.searchParams.set("language", "en");
         omUrl.searchParams.set("format", "json");
+        if (parsed.explicitCountryCode) {
+          omUrl.searchParams.set("countryCode", parsed.explicitCountryCode);
+        }
 
         const omRes = await fetchWithTimeout(omUrl.toString(), 5000);
         if (omRes.ok) {
@@ -490,36 +632,40 @@ export class OpenTravelGeoProvider implements GeoProvider {
               country_code?: string;
               admin1?: string;
               feature_code?: string;
+              population?: number;
             }>;
           };
 
           for (const item of omJson.results || []) {
+            if (!isValidAutocompleteCoordinate(item.latitude, item.longitude)) continue;
             const cc = (item.country_code || "").toUpperCase();
-            if (options.countryCode && cc && cc !== options.countryCode.toUpperCase()) continue;
-            const dedupeKey = `${item.name.toLowerCase()}|${item.latitude.toFixed(3)}|${item.longitude.toFixed(3)}`;
-            if (seenKeys.has(dedupeKey)) continue;
-            seenKeys.add(dedupeKey);
-
-            const parts = [item.name, item.admin1, item.country].filter(Boolean);
-            results.push({
+            const countryName = item.country || getCountryByCode(cc)?.name || "";
+            if (!countryName) continue;
+            const fc = (item.feature_code || "").toUpperCase();
+            const pop = typeof item.population === "number" && Number.isFinite(item.population) ? item.population : null;
+            const parts = Array.from(new Set([item.name, item.admin1, countryName].filter(Boolean)));
+            const normalized: NormalizedPlace = {
               placeId: `openmeteo:${item.id}`,
               provider: "opentravel",
               name: item.name,
               displayName: parts.join(", "),
-              country: item.country || cc,
+              country: countryName,
               countryCode: cc,
               region: item.admin1 || null,
-              city: item.name,
+              city: fc.startsWith("PCL") || fc === "ADM1" ? null : item.name,
               formattedAddress: parts.join(", "),
               latitude: item.latitude,
               longitude: item.longitude,
-              category: item.feature_code?.startsWith("PCL") ? "country" : "city",
-              subcategory: item.feature_code || null,
+              category: fc.startsWith("PCL") ? "country" : fc === "ADM1" ? "region" : "city",
+              subcategory: fc || null,
+              featureCode: fc || null,
+              population: pop,
               description: parts.join(", "),
               imageUrl: null,
-              mapUrl: `https://www.openstreetmap.org/?mlat=${item.latitude.toFixed(5)}&mlon=${item.longitude.toFixed(5)}#map=12/${item.latitude.toFixed(5)}/${item.longitude.toFixed(5)}`,
-            });
-            if (results.length >= limit) break;
+              mapUrl: buildOpenStreetMapUrl(item.latitude, item.longitude, 12),
+            };
+            normalized.placeType = normalizePlaceType(normalized);
+            collected.push(normalized);
           }
         }
       } catch (err) {
@@ -527,7 +673,44 @@ export class OpenTravelGeoProvider implements GeoProvider {
       }
     }
 
-    return results;
+    // Add ISO state matches so state searches like "Goa" always resolve accurately
+    const isoStates = searchGlobalStates(
+      parsed.placeQuery,
+      parsed.explicitCountryCode || undefined,
+      4
+    );
+    for (const st of isoStates) {
+      if (st.latitude === null || st.longitude === null) continue;
+      if (!isValidAutocompleteCoordinate(st.latitude, st.longitude)) continue;
+      const addr = `${st.name}, ${st.countryName}`;
+      collected.push({
+        placeId: `iso:state:${st.countryCode}:${st.isoCode}`,
+        provider: "opentravel",
+        name: st.name,
+        displayName: addr,
+        country: st.countryName,
+        countryCode: st.countryCode,
+        region: st.name,
+        city: null,
+        formattedAddress: addr,
+        latitude: st.latitude,
+        longitude: st.longitude,
+        category: "region",
+        placeType: "state",
+        subcategory: "state",
+        featureCode: "ADM1",
+        importance: 0.72,
+        description: addr,
+        imageUrl: null,
+        mapUrl: buildOpenStreetMapUrl(st.latitude, st.longitude, 9),
+      });
+    }
+
+    const ranked = rankAutocompletePlaces(collected, options.query, {
+      countryCode: options.countryCode,
+      worldwide: options.worldwide,
+    });
+    return ranked.slice(0, limit);
   }
 
   private async queryWikidataAttractions(
@@ -670,10 +853,17 @@ export class OpenTravelGeoProvider implements GeoProvider {
       lodging: [
         { q: `hotel resort ${options.placeName || ""}`.trim(), tags: ["tourism:hotel", "tourism:resort", "tourism:guest_house"] },
       ],
+      shopping: [
+        { q: `mall market shopping ${options.placeName || ""}`.trim(), tags: ["shop:mall", "amenity:marketplace", "shop:department_store"] },
+      ],
+      entertainment: [
+        { q: `cinema theatre entertainment ${options.placeName || ""}`.trim(), tags: ["amenity:cinema", "amenity:theatre", "tourism:theme_park"] },
+      ],
     };
 
     const plan = categoryQueryPlans[cat] || categoryQueryPlans.all;
-    const isCommercialCategory = cat === "food" || cat === "lodging";
+    const isCommercialCategory =
+      cat === "food" || cat === "lodging" || cat === "shopping" || cat === "entertainment";
     const maxAllowedKm = Math.min(60, Math.max(5, radiusKm * 1.15 + 0.5));
     const results: NormalizedPlace[] = [];
 
@@ -827,7 +1017,11 @@ export class OpenTravelGeoProvider implements GeoProvider {
     const limit = Math.min(30, Math.max(1, options.limit || 12));
     const offset = Math.max(0, options.offset || 0);
     const radiusKm = Math.min(60, Math.max(5, Math.round((options.radiusMeters || 10000) / 1000)));
-    const isCommercialCategory = options.category === "food" || options.category === "lodging";
+    const isCommercialCategory =
+      options.category === "food" ||
+      options.category === "lodging" ||
+      options.category === "shopping" ||
+      options.category === "entertainment";
 
     const [wikiDataBatch, photonBatch, wikiGeoBatch] = await Promise.all([
       isCommercialCategory
@@ -908,6 +1102,148 @@ export class OpenTravelGeoProvider implements GeoProvider {
       hasMore: offset + pageSlice.length < merged.length,
       totalEstimate: merged.length,
       provider: this.name,
+    };
+  }
+
+  /**
+   * Reverse geocoding fallback using Photon /reverse and OSM Nominatim /reverse.
+   * Returns only provider-supplied fields without fabricating missing values.
+   */
+  async reverseGeocode(options: GeoReverseOptions): Promise<ReverseGeocodeResult | null> {
+    if (!isValidCoordinate(options.latitude, options.longitude)) {
+      throw new Error("Invalid coordinates supplied to OpenTravel reverse geocoding");
+    }
+
+    // 1. Try Photon /reverse (fast, OSM-based)
+    try {
+      const photonUrl = new URL("https://photon.komoot.io/reverse");
+      photonUrl.searchParams.set("lat", String(options.latitude));
+      photonUrl.searchParams.set("lon", String(options.longitude));
+      photonUrl.searchParams.set("limit", "1");
+
+      const res = await fetchWithTimeout(photonUrl.toString(), 5000);
+      if (res.ok) {
+        const json = (await res.json()) as { features?: PhotonFeature[] };
+        const feature = json.features?.[0];
+        const props = feature?.properties;
+        if (props) {
+          const parsedCoords = geoJsonToLatLng(feature?.geometry?.coordinates);
+          const resolvedLat = parsedCoords?.latitude ?? options.latitude;
+          const resolvedLng = parsedCoords?.longitude ?? options.longitude;
+
+          const street = [props.housenumber, props.street].filter(Boolean).join(" ").trim() || null;
+          const suburb = props.suburb || props.locality || null;
+          const city = props.city || props.town || props.village || null;
+          const state = props.state || props.county || null;
+          const country = props.country || null;
+          const countryCode = props.countrycode ? props.countrycode.toUpperCase() : null;
+          const postalCode = props.postcode || null;
+
+          const parts = Array.from(
+            new Set(
+              [props.name, street, suburb, city, state, postalCode, country]
+                .map((x) => (x || "").trim())
+                .filter(Boolean)
+            )
+          );
+          if (parts.length > 0) {
+            return {
+              placeId: props.osm_id ? `photon:${props.osm_type || "X"}:${props.osm_id}` : null,
+              provider: this.name,
+              formattedAddress: parts.join(", "),
+              street,
+              suburb,
+              city,
+              state,
+              country,
+              countryCode,
+              postalCode,
+              latitude: resolvedLat,
+              longitude: resolvedLng,
+              resultType: props.type || props.osm_value || null,
+              geocodingConfidence: null,
+              mapUrl: buildOpenStreetMapUrl(resolvedLat, resolvedLng, 16),
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through to Nominatim reverse
+    }
+
+    // 2. Fallback to OpenStreetMap Nominatim /reverse
+    const nomUrl = new URL("https://nominatim.openstreetmap.org/reverse");
+    nomUrl.searchParams.set("format", "jsonv2");
+    nomUrl.searchParams.set("lat", String(options.latitude));
+    nomUrl.searchParams.set("lon", String(options.longitude));
+    nomUrl.searchParams.set("addressdetails", "1");
+    nomUrl.searchParams.set("accept-language", options.lang || "en");
+
+    const nomRes = await fetchWithTimeout(nomUrl.toString(), 6000);
+    if (!nomRes.ok) {
+      throw new Error(`Reverse geocoding fallback returned HTTP ${nomRes.status}`);
+    }
+
+    const nomJson = (await nomRes.json()) as {
+      place_id?: number;
+      lat?: string;
+      lon?: string;
+      display_name?: string;
+      addresstype?: string;
+      address?: {
+        house_number?: string;
+        road?: string;
+        suburb?: string;
+        neighbourhood?: string;
+        quarter?: string;
+        city?: string;
+        town?: string;
+        village?: string;
+        municipality?: string;
+        state?: string;
+        county?: string;
+        country?: string;
+        country_code?: string;
+        postcode?: string;
+      };
+    };
+
+    const addr = nomJson.address || {};
+    const parsedLat = Number(nomJson.lat);
+    const parsedLng = Number(nomJson.lon);
+    const resolvedLat = isValidCoordinate(parsedLat, parsedLng) ? parsedLat : options.latitude;
+    const resolvedLng = isValidCoordinate(parsedLat, parsedLng) ? parsedLng : options.longitude;
+
+    const street = [addr.house_number, addr.road].filter(Boolean).join(" ").trim() || null;
+    const suburb = addr.suburb || addr.neighbourhood || addr.quarter || null;
+    const city = addr.city || addr.town || addr.village || addr.municipality || null;
+    const state = addr.state || addr.county || null;
+    const country = addr.country || null;
+    const countryCode = addr.country_code ? addr.country_code.toUpperCase() : null;
+    const postalCode = addr.postcode || null;
+    const fallbackFormatted = [street, suburb, city, state, postalCode, country]
+      .filter(Boolean)
+      .join(", ");
+    const formattedAddress = nomJson.display_name || fallbackFormatted;
+
+    if (!formattedAddress) return null;
+
+    return {
+      placeId: nomJson.place_id ? `nominatim:${nomJson.place_id}` : null,
+      provider: this.name,
+      formattedAddress,
+      street,
+      suburb,
+      city,
+      state,
+      country,
+      countryCode,
+      postalCode,
+      latitude: resolvedLat,
+      longitude: resolvedLng,
+      resultType: nomJson.addresstype || null,
+      geocodingConfidence: null,
+      mapUrl: buildOpenStreetMapUrl(resolvedLat, resolvedLng, 16),
     };
   }
 }

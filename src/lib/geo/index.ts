@@ -2,17 +2,40 @@ import { geoResponseCache } from "@/lib/geo/cache";
 import { GeoapifyGeoProvider } from "@/lib/geo/providers/geoapifyProvider";
 import { GooglePlacesGeoProvider } from "@/lib/geo/providers/googlePlacesProvider";
 import { OpenTravelGeoProvider } from "@/lib/geo/providers/openTravelProvider";
-import { rankAutocompletePlaces } from "@/lib/geo/autocompleteRelevance";
+import {
+  isValidAutocompleteCoordinate,
+  normalizePlaceType,
+  parseAutocompleteQuery,
+  rankAutocompletePlaces,
+} from "@/lib/geo/autocompleteRelevance";
 import {
   GeoDiscoverOptions,
   GeoDiscoverResult,
   GeoProvider,
+  GeoReverseOptions,
   GeoSearchOptions,
   NormalizedPlace,
+  PlaceTypeLabel,
+  ReverseGeocodeResult,
 } from "@/lib/geo/types";
+import { isValidCoordinate } from "@/lib/geo/coordinates";
 import { enrichPlacesWithPrimaryImages } from "@/lib/images";
 
-export { rankAutocompletePlaces };
+export { rankAutocompletePlaces, parseAutocompleteQuery };
+
+export interface AutocompleteResponsePayload {
+  items: AutocompletePlaceDto[];
+  provider: string;
+  cached: boolean;
+  scope: "country" | "worldwide" | "default_in";
+  preferredCountryCode: string | null;
+}
+
+const inFlightAutocomplete = new Map<string, Promise<AutocompleteResponsePayload>>();
+const inFlightReverse = new Map<
+  string,
+  Promise<{ address: ReverseGeocodeResult | null; provider: string; cached: boolean }>
+>();
 
 export interface AutocompletePlaceDto {
   placeId: string;
@@ -20,10 +43,12 @@ export interface AutocompletePlaceDto {
   displayName: string;
   city: string | null;
   region: string | null;
+  state: string | null;
   country: string;
   countryCode?: string;
   formattedAddress: string;
   category: string;
+  placeType: PlaceTypeLabel;
   latitude: number;
   longitude: number;
 }
@@ -50,77 +75,188 @@ export function getGeoProvider(): GeoProvider {
  */
 export async function searchGlobalPlacesAutocomplete(
   options: GeoSearchOptions
-): Promise<{ items: AutocompletePlaceDto[]; provider: string; cached: boolean }> {
+): Promise<AutocompleteResponsePayload> {
   const primaryProvider = getGeoProvider();
+  const parsed = parseAutocompleteQuery(options.query, {
+    countryCode: options.countryCode,
+    worldwide: options.worldwide,
+  });
   const normalizedQ = options.query.trim().toLowerCase();
   const limit = Math.min(8, Math.max(1, options.limit || 8));
-  const cacheKey = `autocomplete:${primaryProvider.name}:${normalizedQ}:${options.countryCode || ""}:${limit}`;
+  const cacheKey = `autocomplete:v2:${primaryProvider.name}:${normalizedQ}:${options.countryCode || ""}:${parsed.worldwide ? "global" : "pref"}:${limit}`;
 
   if (primaryProvider.cacheable) {
     const hit = geoResponseCache.get(cacheKey) as AutocompletePlaceDto[] | null;
     if (hit) {
-      return { items: hit, provider: primaryProvider.name, cached: true };
+      return {
+        items: hit,
+        provider: primaryProvider.name,
+        cached: true,
+        scope: parsed.scope,
+        preferredCountryCode: parsed.preferredCountryCode,
+      };
     }
   }
 
-  let rawPlaces: NormalizedPlace[] = [];
-  let effectiveProviderName = primaryProvider.name;
+  const ongoing = inFlightAutocomplete.get(cacheKey);
+  if (ongoing) {
+    return await ongoing;
+  }
 
+  const task = (async (): Promise<AutocompleteResponsePayload> => {
+    let rawPlaces: NormalizedPlace[] = [];
+    let effectiveProviderName = primaryProvider.name;
+
+    try {
+      if (typeof (primaryProvider as any).searchPlacesAutocomplete === "function") {
+        rawPlaces = await (primaryProvider as any).searchPlacesAutocomplete(options);
+      } else {
+        rawPlaces = await primaryProvider.searchPlaces({ ...options, limit });
+      }
+
+      // Fallback to OpenTravel if commercial provider returned 0 results
+      if (rawPlaces.length === 0 && primaryProvider.name !== "opentravel") {
+        console.warn(`[Geo] ${primaryProvider.name} returned 0 autocomplete results for "${options.query}"; falling back to OpenTravel.`);
+        const fallback = new OpenTravelGeoProvider();
+        rawPlaces = await fallback.searchPlacesAutocomplete(options);
+        effectiveProviderName = fallback.name;
+      }
+    } catch (err) {
+      if (primaryProvider.name !== "opentravel") {
+        console.warn(`[Geo] ${primaryProvider.name} autocomplete failed (${(err as Error).message}); falling back to OpenTravel.`);
+        const fallback = new OpenTravelGeoProvider();
+        rawPlaces = await fallback.searchPlacesAutocomplete(options);
+        effectiveProviderName = fallback.name;
+      } else {
+        throw err;
+      }
+    }
+
+    // Ensure relevance ranking, deduplication, and strict coordinate validity
+    const validPlaces = rawPlaces.filter((p) => isValidAutocompleteCoordinate(p.latitude, p.longitude));
+    const rankedPlaces = rankAutocompletePlaces(validPlaces, options.query, {
+      countryCode: options.countryCode,
+      worldwide: options.worldwide,
+    });
+
+    // Return strictly essential structured fields without image URLs
+    const items: AutocompletePlaceDto[] = rankedPlaces.slice(0, limit).map((p) => {
+      const placeType = normalizePlaceType(p);
+      return {
+        placeId: p.placeId,
+        name: p.name,
+        displayName: p.displayName || p.name,
+        city: p.city || null,
+        region: p.region || null,
+        state: p.region || null,
+        country: p.country,
+        countryCode: p.countryCode,
+        formattedAddress: p.formattedAddress || p.name,
+        category: p.category,
+        placeType,
+        latitude: p.latitude,
+        longitude: p.longitude,
+      };
+    });
+
+    if (primaryProvider.cacheable && items.length > 0) {
+      geoResponseCache.set(cacheKey, items, 5 * 60 * 1000);
+    }
+
+    return {
+      items,
+      provider: effectiveProviderName,
+      cached: false,
+      scope: parsed.scope,
+      preferredCountryCode: parsed.preferredCountryCode,
+    };
+  })();
+
+  inFlightAutocomplete.set(cacheKey, task);
   try {
-    if (typeof (primaryProvider as any).searchPlacesAutocomplete === "function") {
-      rawPlaces = await (primaryProvider as any).searchPlacesAutocomplete(options);
-    } else {
-      rawPlaces = await primaryProvider.searchPlaces({ ...options, limit });
-    }
+    return await task;
+  } finally {
+    inFlightAutocomplete.delete(cacheKey);
+  }
+}
 
-    // Fallback to OpenTravel if commercial provider returned 0 results
-    if (rawPlaces.length === 0 && primaryProvider.name !== "opentravel") {
-      console.warn(`[Geo] ${primaryProvider.name} returned 0 autocomplete results for "${options.query}"; falling back to OpenTravel.`);
-      const fallback = new OpenTravelGeoProvider();
-      rawPlaces = await fallback.searchPlacesAutocomplete(options);
-      effectiveProviderName = fallback.name;
-    }
-  } catch (err) {
-    if (primaryProvider.name !== "opentravel") {
-      console.warn(`[Geo] ${primaryProvider.name} autocomplete failed (${(err as Error).message}); falling back to OpenTravel.`);
-      const fallback = new OpenTravelGeoProvider();
-      rawPlaces = await fallback.searchPlacesAutocomplete(options);
-      effectiveProviderName = fallback.name;
-    } else {
-      throw err;
+/**
+ * Server-side reverse geocoding with caching, in-flight deduplication,
+ * and Geoapify -> OpenTravel fallback. Never exposes provider keys to the client.
+ */
+export async function reverseGeocodeCoordinates(
+  options: GeoReverseOptions
+): Promise<{ address: ReverseGeocodeResult | null; provider: string; cached: boolean }> {
+  if (!isValidCoordinate(options.latitude, options.longitude)) {
+    throw new Error("Invalid latitude or longitude range");
+  }
+
+  const primaryProvider = getGeoProvider();
+  // Round to 4 decimal places (~11m grid) for cache reuse while preserving exact response coords
+  const cacheKey = `reverse:v1:${primaryProvider.name}:${options.latitude.toFixed(4)}:${options.longitude.toFixed(4)}:${options.lang || "en"}`;
+
+  if (primaryProvider.cacheable) {
+    const hit = geoResponseCache.get(cacheKey) as ReverseGeocodeResult | null;
+    if (hit) {
+      return { address: hit, provider: hit.provider, cached: true };
     }
   }
 
-  // Ensure relevance ranking is applied
-  const rankedPlaces = rankAutocompletePlaces(rawPlaces, options.query);
-
-  // Return strictly essential fields without image URLs
-  const items: AutocompletePlaceDto[] = rankedPlaces.slice(0, limit).map((p) => ({
-    placeId: p.placeId,
-    name: p.name,
-    displayName: p.displayName || p.name,
-    city: p.city || null,
-    region: p.region || null,
-    country: p.country,
-    countryCode: p.countryCode,
-    formattedAddress: p.formattedAddress || p.name,
-    category: p.category,
-    latitude: p.latitude,
-    longitude: p.longitude,
-  }));
-
-  if (primaryProvider.cacheable && items.length > 0) {
-    geoResponseCache.set(cacheKey, items, 5 * 60 * 1000);
+  const ongoing = inFlightReverse.get(cacheKey);
+  if (ongoing) {
+    return await ongoing;
   }
 
-  return { items, provider: effectiveProviderName, cached: false };
+  const task = (async () => {
+    let resolved: ReverseGeocodeResult | null = null;
+    let effectiveProviderName = primaryProvider.name;
+
+    try {
+      if (typeof primaryProvider.reverseGeocode === "function") {
+        resolved = await primaryProvider.reverseGeocode(options);
+      }
+
+      if (!resolved && primaryProvider.name !== "opentravel") {
+        console.warn(`[Geo] ${primaryProvider.name} returned no reverse geocode match; falling back to OpenTravel.`);
+        const fallback = new OpenTravelGeoProvider();
+        resolved = await fallback.reverseGeocode(options);
+        effectiveProviderName = fallback.name;
+      }
+    } catch (err) {
+      if (primaryProvider.name !== "opentravel") {
+        console.warn(`[Geo] ${primaryProvider.name} reverseGeocode failed (${(err as Error).message}); falling back to OpenTravel.`);
+        const fallback = new OpenTravelGeoProvider();
+        resolved = await fallback.reverseGeocode(options);
+        effectiveProviderName = fallback.name;
+      } else {
+        throw err;
+      }
+    }
+
+    if (primaryProvider.cacheable && resolved) {
+      geoResponseCache.set(cacheKey, resolved, 15 * 60 * 1000);
+    }
+
+    return {
+      address: resolved,
+      provider: resolved?.provider || effectiveProviderName,
+      cached: false,
+    };
+  })();
+
+  inFlightReverse.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlightReverse.delete(cacheKey);
+  }
 }
 
 export async function searchGlobalPlaces(
   options: GeoSearchOptions
 ): Promise<{ items: NormalizedPlace[]; provider: string; cached: boolean }> {
   const primaryProvider = getGeoProvider();
-  const cacheKey = `search:${primaryProvider.name}:${options.query.toLowerCase()}:${options.countryCode || ""}:${options.latitude?.toFixed(2) || ""}:${options.longitude?.toFixed(2) || ""}:${options.limit || 12}`;
+  const cacheKey = `search:v2:${primaryProvider.name}:${options.query.toLowerCase()}:${options.countryCode || ""}:${options.worldwide ? "global" : "pref"}:${options.latitude?.toFixed(2) || ""}:${options.longitude?.toFixed(2) || ""}:${options.limit || 12}`;
 
   if (primaryProvider.cacheable) {
     const hit = geoResponseCache.get(cacheKey) as NormalizedPlace[] | null;
@@ -152,7 +288,16 @@ export async function searchGlobalPlaces(
     }
   }
 
-  const items = await enrichPlacesWithPrimaryImages(rawItems, 4);
+  const rankedItems = rankAutocompletePlaces(
+    rawItems.filter((p) => isValidAutocompleteCoordinate(p.latitude, p.longitude)),
+    options.query,
+    {
+      countryCode: options.countryCode,
+      worldwide: options.worldwide,
+    }
+  ).slice(0, options.limit || 12);
+
+  const items = await enrichPlacesWithPrimaryImages(rankedItems, 4);
   if (primaryProvider.cacheable && items.length > 0) {
     geoResponseCache.set(cacheKey, items);
   }

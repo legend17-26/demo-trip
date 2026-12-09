@@ -226,3 +226,131 @@ export function getCitiesForHierarchy(opts: {
     hasMore: start + items.length < total,
   };
 }
+
+export interface GlobalStateMatch extends StateSummary {
+  countryName: string;
+}
+
+let cachedAllStates: GlobalStateMatch[] | null = null;
+
+function normalizeFold(raw?: string | null): string {
+  return (raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+export function findCountryByNameOrAlias(rawText?: string | null): CountrySummary | null {
+  const clean = normalizeFold(rawText);
+  if (!clean || clean.length < 2) return null;
+
+  const countries = getAllCountriesList();
+  for (const c of countries) {
+    if (normalizeFold(c.name) === clean) return c;
+    if (c.isoCode.toLowerCase() === clean) return c;
+    if (c.alpha3 && c.alpha3.toLowerCase() === clean) return c;
+    if (c.aliases.some((a) => normalizeFold(a) === clean)) return c;
+  }
+  return null;
+}
+
+export function getAllStatesDirectory(): GlobalStateMatch[] {
+  if (cachedAllStates) return cachedAllStates;
+
+  const countryNameByCode = new Map(getAllCountriesList().map((c) => [c.isoCode, c.name]));
+  cachedAllStates = State.getAllStates()
+    .map((s: IState) => ({
+      isoCode: s.isoCode,
+      countryCode: s.countryCode,
+      countryName: countryNameByCode.get(s.countryCode) || s.countryCode,
+      name: s.name,
+      latitude: toNullableCoord(s.latitude ?? undefined),
+      longitude: toNullableCoord(s.longitude ?? undefined),
+    }))
+    .filter((s) => s.latitude !== null && s.longitude !== null);
+
+  return cachedAllStates;
+}
+
+export function searchGlobalStates(
+  query: string,
+  countryCode?: string,
+  limit = 6
+): GlobalStateMatch[] {
+  const clean = normalizeFold(query);
+  if (!clean || clean.length < 2) return [];
+
+  const targetCc = countryCode ? countryCode.trim().toUpperCase() : null;
+  const allStates = getAllStatesDirectory();
+  const exact: GlobalStateMatch[] = [];
+  const prefix: GlobalStateMatch[] = [];
+
+  for (const s of allStates) {
+    if (targetCc && s.countryCode !== targetCc) continue;
+    const normName = normalizeFold(s.name);
+    if (normName === clean) {
+      exact.push(s);
+    } else if (
+      normName.startsWith(clean) &&
+      !/\b(borough of|district of|municipality of|county of)\b/i.test(normName)
+    ) {
+      prefix.push(s);
+    }
+  }
+
+  return [...exact, ...prefix].slice(0, limit);
+}
+
+export function searchGlobalCities(
+  query: string,
+  countryCode?: string,
+  limit = 8
+): CitySummary[] {
+  const clean = normalizeFold(query);
+  if (!clean || clean.length < 2) return [];
+
+  const targetCc = countryCode ? countryCode.trim().toUpperCase() : null;
+  const countryNameByCode = new Map(getAllCountriesList().map((c) => [c.isoCode, c.name]));
+  const stateNameByKey = new Map(
+    getAllStatesDirectory().map((s) => [`${s.countryCode}:${s.isoCode}`, s.name])
+  );
+
+  const rawCities: ICity[] = targetCc
+    ? City.getCitiesOfCountry(targetCc) || []
+    : City.getAllCities();
+
+  const exact: CitySummary[] = [];
+  const prefix: CitySummary[] = [];
+
+  for (const city of rawCities) {
+    const normName = normalizeFold(city.name);
+    const isExact = normName === clean;
+    const isPrefix = !isExact && exact.length < limit && normName.startsWith(clean);
+    if (!isExact && !isPrefix) continue;
+
+    const lat = toNullableCoord(city.latitude ?? undefined);
+    const lng = toNullableCoord(city.longitude ?? undefined);
+    if (lat === null || lng === null || (lat === 0 && lng === 0)) continue;
+
+    const cc = city.countryCode.toUpperCase();
+    const summary: CitySummary = {
+      name: city.name,
+      countryCode: cc,
+      countryName: countryNameByCode.get(cc) || cc,
+      stateCode: city.stateCode,
+      stateName: stateNameByKey.get(`${cc}:${city.stateCode}`) || null,
+      latitude: lat,
+      longitude: lng,
+    };
+
+    if (isExact) {
+      exact.push(summary);
+      if (exact.length >= limit * 2) break;
+    } else if (prefix.length < limit) {
+      prefix.push(summary);
+    }
+  }
+
+  return [...exact, ...prefix].slice(0, limit);
+}

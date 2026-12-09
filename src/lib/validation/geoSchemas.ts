@@ -18,6 +18,8 @@ export const DISCOVERY_CATEGORIES = [
   "hidden_gem",
   "food",
   "lodging",
+  "shopping",
+  "entertainment",
 ] as const;
 
 export const DISCOVERY_SORT_MODES = ["popularity", "distance"] as const;
@@ -51,6 +53,10 @@ export const geoSearchQuerySchema = z.object({
   lng: z.coerce.number().min(-180).max(180).optional(),
   limit: z.coerce.number().int().min(1).max(25).default(12),
   autocomplete: z
+    .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
+    .transform((v) => v === true || v === "true" || v === "1")
+    .optional(),
+  worldwide: z
     .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
     .transform((v) => v === true || v === "true" || v === "1")
     .optional(),
@@ -93,6 +99,30 @@ export const createSavedPlaceSchema = z.object({
 });
 
 export const savedPlaceIdSchema = z.string().uuid("Invalid saved place ID format");
+
+export const geoReverseQuerySchema = z.object({
+  lat: z
+    .string()
+    .trim()
+    .min(1, "Latitude is required")
+    .transform((v) => Number(v))
+    .refine((v) => Number.isFinite(v) && v >= -90 && v <= 90, {
+      message: "Latitude must be a valid number between -90 and 90",
+    }),
+  lng: z
+    .string()
+    .trim()
+    .min(1, "Longitude is required")
+    .transform((v) => Number(v))
+    .refine((v) => Number.isFinite(v) && v >= -180 && v <= 180, {
+      message: "Longitude must be a valid number between -180 and 180",
+    }),
+  lang: z
+    .string()
+    .trim()
+    .regex(/^[a-z]{2}(-[A-Z]{2})?$/, "Invalid language code")
+    .optional(),
+});
 
 export const geoImagesQuerySchema = z.object({
   placeName: z

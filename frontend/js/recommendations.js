@@ -1,59 +1,12 @@
 /**
- * TripPlanner 2.0 - Booking Recommendations & Deals Controller
+ * TripPlanner 2.0 - OpenStreetMap Hotel Discovery & Marketplace Controller
  * Path: js/recommendations.js
+ *
+ * Hotels tab uses live OpenStreetMap + Overpass API data via GET /api/hotels/discover.
+ * Zero hardcoded hotel records, zero fabricated prices or ratings.
  */
 
 const MARKETPLACE_DEALS_DATABASE = {
-    hotels: [
-        {
-            id: 101,
-            title: "Grand Resort & Botanical Gardens",
-            location: "Goa, India",
-            cityDest: "Goa, India",
-            price: "$149",
-            metric: "per night",
-            rating: "★ 4.8 (210 reviews)",
-            badge: "Save 20%",
-            img: "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80",
-            perk: "Infinity Pool & Breakfast Included"
-        },
-        {
-            id: 102,
-            title: "The Urban Luxury Heights Lodge",
-            location: "Downtown Dubai, UAE",
-            cityDest: "Dubai, UAE",
-            price: "$320",
-            metric: "per night",
-            rating: "★ 4.9 (480 reviews)",
-            badge: "VIP Deal",
-            img: "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=800&q=80",
-            perk: "Skyline View Suites & Lounge"
-        },
-        {
-            id: 103,
-            title: "Hotel de L'Opéra Classical Suites",
-            location: "Paris, France",
-            cityDest: "Paris, France",
-            price: "$215",
-            metric: "per night",
-            rating: "★ 4.7 (195 reviews)",
-            badge: "Free Cancel",
-            img: "https://images.unsplash.com/photo-1551882547-ff40c63fe5fa?auto=format&fit=crop&w=800&q=80",
-            perk: "Complimentary French Breakfast"
-        },
-        {
-            id: 104,
-            title: "Kamo Riverside Ryokan Sanctuary",
-            location: "Kyoto, Japan",
-            cityDest: "Kyoto, Japan",
-            price: "$245",
-            metric: "per night",
-            rating: "★ 4.9 (310 reviews)",
-            badge: "Boutique Pick",
-            img: "https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=800&q=80",
-            perk: "Private Onsen Bath & Tea Welcome"
-        }
-    ],
     flights: [
         {
             id: 201,
@@ -133,27 +86,947 @@ const MARKETPLACE_DEALS_DATABASE = {
 };
 
 let activeChannelKey = 'hotels';
+let currentHotelViewMode = 'grid';
+let currentHotelSearchParams = null;
+let currentDiscoveredHotels = [];
+let currentSearchCenter = null;
+let selectedHotelId = null;
+let hotelMapInstance = null;
+let hotelMapMarkers = new Map();
+let hotelSearchAbort = null;
+let hotelGeolocationPending = false;
 
 document.addEventListener('DOMContentLoaded', () => {
     if (window.TripUI) {
         window.TripUI.syncNavbarSession();
     }
+    initHotelDestinationAutocomplete();
     switchMarketplaceChannel('hotels');
+
+    const params = new URLSearchParams(window.location.search);
+    const destParam = params.get('dest') || params.get('q') || params.get('city');
+    const latParam = params.get('lat');
+    const lngParam = params.get('lng');
+
+    const storedDest = window.TripUI?.getSelectedDestination?.();
+
+    if (latParam && lngParam && window.TripUI?.isValidCoordinate(Number(latParam), Number(lngParam))) {
+        const input = document.getElementById('hotel-search-input');
+        if (input && destParam) input.value = destParam;
+        executeHotelDiscovery({
+            lat: Number(latParam),
+            lng: Number(lngParam),
+            q: destParam || undefined,
+        });
+    } else if (destParam && destParam.trim().length >= 2) {
+        quickSearchHotels(destParam.trim());
+    } else if (storedDest && window.TripUI?.isValidCoordinate(storedDest.latitude, storedDest.longitude)) {
+        const label = [storedDest.name, storedDest.country].filter(Boolean).join(', ');
+        const input = document.getElementById('hotel-search-input');
+        if (input) input.value = label;
+        executeHotelDiscovery({
+            lat: storedDest.latitude,
+            lng: storedDest.longitude,
+            q: label,
+        });
+    } else {
+        quickSearchHotels('Paris, France');
+    }
 });
 
 function switchMarketplaceChannel(chosenChannelKey) {
-    activeChannelKey = MARKETPLACE_DEALS_DATABASE[chosenChannelKey] ? chosenChannelKey : 'hotels';
-    const tabs = ['hotels', 'flights', 'packages'];
-    tabs.forEach((key) => {
+    activeChannelKey = ['hotels', 'flights', 'packages'].includes(chosenChannelKey)
+        ? chosenChannelKey
+        : 'hotels';
+
+    ['hotels', 'flights', 'packages'].forEach((key) => {
         const btn = document.getElementById(`tab-${key}`);
         if (btn) btn.classList.toggle('active', key === activeChannelKey);
     });
-    compileMarketplaceGridDisplay(activeChannelKey);
+
+    const hotelSection = document.getElementById('hotel-discovery-section');
+    const marketGrid = document.getElementById('marketplace-cards-viewport');
+    const filterInput = document.getElementById('marketplace-filter-input');
+
+    const isHotels = activeChannelKey === 'hotels';
+    if (hotelSection) hotelSection.style.display = isHotels ? 'block' : 'none';
+    if (marketGrid) marketGrid.style.display = isHotels ? 'none' : 'grid';
+    if (filterInput) filterInput.style.display = isHotels ? 'none' : 'block';
+
+    if (!isHotels) {
+        compileMarketplaceGridDisplay(activeChannelKey);
+    } else if (currentHotelViewMode === 'split') {
+        setTimeout(() => hotelMapInstance?.invalidateSize(), 100);
+    }
 }
 
 function filterCurrentChannel() {
-    compileMarketplaceGridDisplay(activeChannelKey);
+    if (activeChannelKey !== 'hotels') {
+        compileMarketplaceGridDisplay(activeChannelKey);
+    }
 }
+
+// -----------------------------------------------------------------------------
+// Real OpenStreetMap + Overpass Hotel Discovery
+// -----------------------------------------------------------------------------
+
+function initHotelDestinationAutocomplete() {
+    const input = document.getElementById('hotel-search-input');
+    const dropdown = document.getElementById('hotel-autocomplete-dropdown');
+    if (!input || !dropdown || !window.TripUI) return;
+
+    let timer = null;
+    let seq = 0;
+    let abortCtrl = null;
+    let items = [];
+    let activeIdx = -1;
+    const cache = new Map();
+
+    function closeBox() {
+        dropdown.style.display = 'none';
+        dropdown.innerHTML = '';
+        items = [];
+        activeIdx = -1;
+    }
+
+    function setHighlight(idx) {
+        dropdown.querySelectorAll('.hotel-suggest-row').forEach((row, i) => {
+            row.classList.toggle('is-highlighted', i === idx);
+        });
+        activeIdx = idx;
+    }
+
+    function pickPlace(place) {
+        if (!place) return;
+        input.value = place.formattedAddress || place.name;
+        closeBox();
+        executeHotelDiscovery({
+            q: place.name,
+            lat: place.latitude,
+            lng: place.longitude,
+            countryCode: place.countryCode || undefined,
+        });
+    }
+
+    input.addEventListener('input', (e) => {
+        const q = e.target.value.trim();
+        clearTimeout(timer);
+        if (abortCtrl) {
+            abortCtrl.abort();
+            abortCtrl = null;
+        }
+        if (q.length < 2) {
+            closeBox();
+            return;
+        }
+
+        const key = q.toLowerCase();
+        if (cache.has(key)) {
+            renderRows(cache.get(key));
+            return;
+        }
+
+        timer = setTimeout(async () => {
+            const mySeq = ++seq;
+            abortCtrl = new AbortController();
+            try {
+                const res = await fetch(`/api/geo/search?q=${encodeURIComponent(q)}&autocomplete=true&limit=6`, {
+                    headers: { Accept: 'application/json' },
+                    signal: abortCtrl.signal,
+                });
+                if (mySeq !== seq || !res.ok) return;
+                const json = await res.json();
+                if (mySeq !== seq) return;
+                const places = (json.data?.places || []).filter((p) =>
+                    window.TripUI.isValidCoordinate(p.latitude, p.longitude)
+                );
+                cache.set(key, places);
+                renderRows(places);
+            } catch (err) {
+                if (err.name !== 'AbortError') closeBox();
+            } finally {
+                if (mySeq === seq) abortCtrl = null;
+            }
+        }, 180);
+    });
+
+    function renderRows(places) {
+        dropdown.innerHTML = '';
+        items = places;
+        activeIdx = -1;
+        if (!places.length) {
+            closeBox();
+            return;
+        }
+        places.forEach((p, idx) => {
+            const row = document.createElement('div');
+            row.className = 'hotel-suggest-row';
+            row.setAttribute('role', 'option');
+
+            const left = document.createElement('div');
+            const nameEl = document.createElement('strong');
+            nameEl.style.cssText = 'display:block; color:var(--tp-navy);';
+            nameEl.textContent = p.name;
+            const subEl = document.createElement('span');
+            subEl.style.cssText = 'font-size:0.76rem; color:var(--text-light);';
+            subEl.textContent = p.formattedAddress || p.country || '';
+            left.appendChild(nameEl);
+            left.appendChild(subEl);
+
+            const badge = document.createElement('span');
+            badge.className = 'tp-badge tp-badge-draft';
+            badge.textContent = p.category || 'place';
+
+            row.appendChild(left);
+            row.appendChild(badge);
+            row.addEventListener('mouseenter', () => setHighlight(idx));
+            row.addEventListener('click', () => pickPlace(p));
+            dropdown.appendChild(row);
+        });
+        dropdown.style.display = 'block';
+    }
+
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' && items.length && dropdown.style.display !== 'none') {
+            e.preventDefault();
+            setHighlight(activeIdx < items.length - 1 ? activeIdx + 1 : 0);
+        } else if (e.key === 'ArrowUp' && items.length && dropdown.style.display !== 'none') {
+            e.preventDefault();
+            setHighlight(activeIdx > 0 ? activeIdx - 1 : items.length - 1);
+        } else if (e.key === 'Enter' && dropdown.style.display !== 'none' && activeIdx >= 0 && items[activeIdx]) {
+            e.preventDefault();
+            pickPlace(items[activeIdx]);
+        } else if (e.key === 'Escape') {
+            closeBox();
+        }
+    });
+
+    document.addEventListener('click', (e) => {
+        if (e.target !== input && !dropdown.contains(e.target)) closeBox();
+    });
+}
+
+function handleHotelSearchSubmit(event) {
+    event.preventDefault();
+    const dropdown = document.getElementById('hotel-autocomplete-dropdown');
+    if (dropdown) dropdown.style.display = 'none';
+    const q = document.getElementById('hotel-search-input')?.value.trim() || '';
+    if (q.length < 2) {
+        window.TripUI?.showToast('Enter at least 2 characters to search hotels.', 'info');
+        return;
+    }
+    window.TripUI?.clearBanner('hotel-location-banner');
+    executeHotelDiscovery({ q });
+}
+
+function quickSearchHotels(queryText) {
+    const input = document.getElementById('hotel-search-input');
+    if (input) input.value = queryText;
+    window.TripUI?.clearBanner('hotel-location-banner');
+    executeHotelDiscovery({ q: queryText });
+}
+
+function triggerHotelRefetch() {
+    if (currentHotelSearchParams) {
+        executeHotelDiscovery(currentHotelSearchParams);
+    }
+}
+
+async function useCurrentLocationForHotels() {
+    if (hotelGeolocationPending || !window.TripUI?.requestBrowserLocation) return;
+
+    const btn = document.getElementById('btn-hotel-use-location');
+    const lbl = document.getElementById('btn-hotel-loc-label');
+    hotelGeolocationPending = true;
+    if (btn) btn.disabled = true;
+    if (lbl) lbl.textContent = 'Detecting...';
+    window.TripUI.showBanner('hotel-location-banner', 'Detecting your location...', 'info');
+
+    try {
+        const reading = await window.TripUI.requestBrowserLocation({
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 0,
+        });
+
+        let resolvedAddress = null;
+        try {
+            const rev = await window.TripUI.reverseGeocodeCoordinates(reading.latitude, reading.longitude);
+            resolvedAddress = rev?.address || null;
+        } catch {
+            resolvedAddress = null;
+        }
+
+        const label =
+            resolvedAddress?.city ||
+            resolvedAddress?.suburb ||
+            resolvedAddress?.formattedAddress ||
+            `${reading.latitude.toFixed(4)}, ${reading.longitude.toFixed(4)}`;
+
+        const input = document.getElementById('hotel-search-input');
+        if (input) input.value = label;
+
+        const warnText = reading.accuracyInfo.warning ? ` ${reading.accuracyInfo.warning}` : '';
+        window.TripUI.showBanner(
+            'hotel-location-banner',
+            `Location found: ${resolvedAddress?.formattedAddress || label} · Reported accuracy: ${reading.accuracyInfo.label}.${warnText}`,
+            reading.accuracyInfo.isPoor ? 'warning' : 'success'
+        );
+
+        await executeHotelDiscovery({
+            lat: reading.latitude,
+            lng: reading.longitude,
+            q: label,
+            countryCode: resolvedAddress?.countryCode || undefined,
+        });
+    } catch (err) {
+        const msg =
+            err?.message ||
+            'Unable to determine your location. Please enable location services or search manually.';
+        window.TripUI.showBanner('hotel-location-banner', msg, 'error');
+        window.TripUI.showToast(msg, 'error');
+        document.getElementById('hotel-search-input')?.focus();
+    } finally {
+        hotelGeolocationPending = false;
+        if (btn) btn.disabled = false;
+        if (lbl) lbl.textContent = 'Near Me';
+    }
+}
+
+async function executeHotelDiscovery(searchOpts) {
+    const viewport = document.getElementById('hotel-cards-viewport');
+    const summaryEl = document.getElementById('hotel-results-summary');
+    const searchBtn = document.getElementById('btn-hotel-search');
+    if (!viewport) return;
+
+    if (hotelSearchAbort) {
+        hotelSearchAbort.abort();
+        hotelSearchAbort = null;
+    }
+
+    const category = document.getElementById('hotel-category-select')?.value || 'hotel';
+    const radiusKm = document.getElementById('hotel-radius-select')?.value || '5';
+
+    currentHotelSearchParams = { ...searchOpts };
+
+    const params = new URLSearchParams({
+        category,
+        radiusKm,
+        limit: '24',
+    });
+
+    if (searchOpts.lat !== undefined && searchOpts.lng !== undefined && window.TripUI?.isValidCoordinate(searchOpts.lat, searchOpts.lng)) {
+        params.set('lat', String(searchOpts.lat));
+        params.set('lng', String(searchOpts.lng));
+    }
+    if (searchOpts.q && String(searchOpts.q).trim().length >= 2) {
+        params.set('q', String(searchOpts.q).trim());
+    }
+    if (searchOpts.countryCode) {
+        params.set('countryCode', searchOpts.countryCode);
+    }
+
+    hotelSearchAbort = new AbortController();
+    if (searchBtn) {
+        searchBtn.disabled = true;
+        searchBtn.textContent = 'Searching...';
+    }
+    if (summaryEl) {
+        summaryEl.textContent = 'Querying OpenStreetMap accommodations via Overpass API...';
+    }
+    renderHotelLoadingState(viewport);
+
+    try {
+        const res = await fetch(`/api/hotels/discover?${params.toString()}`, {
+            headers: { Accept: 'application/json' },
+            signal: hotelSearchAbort.signal,
+        });
+        const payload = await res.json().catch(() => null);
+
+        if (!res.ok || !payload?.success) {
+            const errMsg =
+                payload?.error?.message ||
+                `Hotel discovery failed (HTTP ${res.status}). Overpass servers may be busy.`;
+            renderHotelErrorState(viewport, errMsg);
+            if (summaryEl) summaryEl.textContent = 'Hotel discovery request failed.';
+            currentDiscoveredHotels = [];
+            syncHotelMapMarkers([]);
+            return;
+        }
+
+        const data = payload.data;
+        const hotels = Array.isArray(data?.hotels) ? data.hotels : [];
+        currentDiscoveredHotels = hotels;
+        currentSearchCenter = data?.center || null;
+        selectedHotelId = null;
+
+        const centerName = data?.center?.placeName || searchOpts.q || 'Selected area';
+        const catText = category === 'hotel' ? 'hotel' : category === 'all' ? 'accommodation' : category.replace('_', ' ');
+        if (summaryEl) {
+            if (data?.searchMode === 'hotel_name' && data?.searchQuery) {
+                if (data.exactNameMatchFound) {
+                    summaryEl.textContent = `Matched "${data.searchQuery}" · Showing ${hotels.length} OpenStreetMap ${catText}${hotels.length === 1 ? '' : 's'} within ${data?.radiusKm || radiusKm} km of ${centerName}${data?.cached ? ' (cached)' : ''}`;
+                } else {
+                    summaryEl.textContent = `"${data.searchQuery}" was not matched as an OSM ${catText} — showing ${hotels.length} nearby ${catText}${hotels.length === 1 ? '' : 's'} within ${data?.radiusKm || radiusKm} km of ${centerName}`;
+                }
+            } else {
+                summaryEl.textContent = `${hotels.length} OpenStreetMap ${catText}${hotels.length === 1 ? '' : 's'} within ${data?.radiusKm || radiusKm} km of ${centerName}${data?.cached ? ' (cached)' : ''}`;
+            }
+        }
+
+        renderHotelCards(viewport, hotels, centerName, data?.center || null);
+        syncHotelMapMarkers(hotels, data?.center || null);
+    } catch (err) {
+        if (err.name === 'AbortError') return;
+        renderHotelErrorState(
+            viewport,
+            'Network error while contacting OpenStreetMap Overpass API. Please check your connection and retry.'
+        );
+        if (summaryEl) summaryEl.textContent = 'Unable to load hotels.';
+        currentDiscoveredHotels = [];
+        syncHotelMapMarkers([]);
+    } finally {
+        if (searchBtn) {
+            searchBtn.disabled = false;
+            searchBtn.textContent = 'Search Hotels';
+        }
+        hotelSearchAbort = null;
+    }
+}
+
+function renderHotelLoadingState(viewport) {
+    viewport.innerHTML = '';
+    for (let i = 0; i < 6; i++) {
+        const skel = document.createElement('article');
+        skel.className = 'deal-card';
+        skel.innerHTML = `
+            <div class="tp-skeleton" style="height:195px; border-radius:0;"></div>
+            <div style="padding:1.25rem; display:flex; flex-direction:column; gap:0.65rem;">
+                <div class="tp-skeleton" style="height:18px; width:72%;"></div>
+                <div class="tp-skeleton" style="height:14px; width:90%;"></div>
+                <div class="tp-skeleton" style="height:14px; width:55%;"></div>
+            </div>
+        `;
+        viewport.appendChild(skel);
+    }
+}
+
+function renderHotelErrorState(viewport, message) {
+    viewport.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'hotel-state-box';
+
+    const title = document.createElement('h3');
+    title.style.cssText = 'color:var(--danger); margin-bottom:0.45rem; font-size:1.08rem;';
+    title.textContent = 'Unable to load OpenStreetMap hotels';
+
+    const msg = document.createElement('p');
+    msg.style.cssText = 'color:var(--text-light); max-width:520px; margin:0 auto 1.15rem; font-size:0.9rem;';
+    msg.textContent = message;
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'tp-btn tp-btn-primary';
+    retryBtn.textContent = 'Retry Search';
+    retryBtn.addEventListener('click', () => triggerHotelRefetch());
+
+    box.appendChild(title);
+    box.appendChild(msg);
+    box.appendChild(retryBtn);
+    viewport.appendChild(box);
+}
+
+function isSafeExternalHttpUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+        return false;
+    }
+}
+
+function createHotelPlaceholderNode(categoryLabel) {
+    const wrap = document.createElement('div');
+    wrap.className = 'hotel-img-placeholder';
+    wrap.innerHTML = `
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M3 21h18"/>
+            <path d="M5 21V7l8-4v18"/>
+            <path d="M19 21V11l-6-4"/>
+            <path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/>
+        </svg>
+    `;
+    const caption = document.createElement('span');
+    caption.textContent = `No verified ${categoryLabel.toLowerCase()} photo available`;
+    wrap.appendChild(caption);
+    return wrap;
+}
+
+function buildPlannerHotelUrl(hotel, center) {
+    const params = new URLSearchParams();
+    params.set('hotelName', hotel.name);
+    if (window.TripUI?.isValidCoordinate(hotel.latitude, hotel.longitude)) {
+        params.set('hotelLat', Number(hotel.latitude).toFixed(6));
+        params.set('hotelLng', Number(hotel.longitude).toFixed(6));
+    }
+    if (hotel.address?.formatted) {
+        params.set('hotelAddress', hotel.address.formatted);
+    }
+    params.set('hotelCategory', hotel.categoryLabel || hotel.category || 'Hotel');
+    if (hotel.website && isSafeExternalHttpUrl(hotel.website)) {
+        params.set('hotelWebsite', hotel.website);
+    }
+    if (hotel.id) {
+        params.set('hotelOsmId', hotel.id);
+    }
+
+    const cityPart = hotel.address?.city || hotel.address?.suburb || center?.placeName || '';
+    const countryPart = hotel.address?.country || center?.country || '';
+    const destLabel = [cityPart, countryPart].filter(Boolean).join(', ') || hotel.name;
+    params.set('dest', destLabel);
+
+    return `planner.html?${params.toString()}`;
+}
+
+function renderHotelCards(viewport, hotels, centerName, searchCenter = null) {
+    viewport.innerHTML = '';
+
+    if (!hotels || hotels.length === 0) {
+        const box = document.createElement('div');
+        box.className = 'hotel-state-box';
+
+        const h3 = document.createElement('h3');
+        h3.style.cssText = 'color:var(--tp-navy); margin-bottom:0.45rem; font-size:1.08rem;';
+        h3.textContent = `No mapped accommodations found near ${centerName}`;
+
+        const p = document.createElement('p');
+        p.style.cssText = 'color:var(--text-light); max-width:520px; margin:0 auto 1rem; font-size:0.9rem;';
+        p.textContent = 'Try expanding the search radius, switching to "All Accommodations", or searching a nearby major city.';
+
+        box.appendChild(h3);
+        box.appendChild(p);
+        viewport.appendChild(box);
+        return;
+    }
+
+    hotels.forEach((hotel) => {
+        const card = document.createElement('article');
+        card.className = 'deal-card';
+        card.dataset.hotelId = hotel.id;
+
+        // Media wrap
+        const media = document.createElement('div');
+        media.className = 'deal-media-wrap';
+
+        if (hotel.imageUrl && isSafeExternalHttpUrl(hotel.imageUrl)) {
+            const img = document.createElement('img');
+            img.alt = hotel.name;
+            img.className = 'deal-img-frame';
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            img.referrerPolicy = 'no-referrer';
+            img.onerror = () => {
+                media.innerHTML = '';
+                media.appendChild(createHotelPlaceholderNode(hotel.categoryLabel || 'Accommodation'));
+                const catPillFallback = document.createElement('span');
+                catPillFallback.className = 'hotel-category-pill';
+                catPillFallback.textContent = hotel.categoryLabel || 'Accommodation';
+                media.appendChild(catPillFallback);
+            };
+            img.src = hotel.imageUrl;
+            media.appendChild(img);
+
+            if (hotel.imageAttribution) {
+                const credit = document.createElement('span');
+                credit.className = 'hotel-img-credit';
+                credit.textContent = `Photo: ${hotel.imageAttribution}`;
+                media.appendChild(credit);
+            }
+        } else {
+            media.appendChild(createHotelPlaceholderNode(hotel.categoryLabel || 'Accommodation'));
+        }
+
+        const catPill = document.createElement('span');
+        catPill.className = 'hotel-category-pill';
+        catPill.textContent = hotel.categoryLabel || 'Accommodation';
+        media.appendChild(catPill);
+
+        // Card body
+        const body = document.createElement('div');
+        body.className = 'deal-body';
+
+        const metaRow = document.createElement('div');
+        metaRow.className = 'deal-meta-row';
+
+        // Human-readable area/location badge — never display raw lat/lng like an IP address
+        const areaParts = [
+            hotel.address?.suburb,
+            hotel.address?.city,
+            hotel.address?.state,
+        ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+        const primaryAreaLabel =
+            areaParts.slice(0, 2).join(', ') ||
+            searchCenter?.placeName ||
+            centerName ||
+            'Mapped Location';
+
+        const locTag = document.createElement('span');
+        locTag.className = 'tp-badge tp-badge-active';
+        locTag.textContent = hotel.matchedByName ? `Matched · ${primaryAreaLabel}` : primaryAreaLabel;
+        metaRow.appendChild(locTag);
+
+        if (typeof hotel.distanceKm === 'number' && Number.isFinite(hotel.distanceKm)) {
+            const distSpan = document.createElement('span');
+            distSpan.style.color = 'var(--text-light)';
+            distSpan.textContent = `${hotel.distanceKm.toFixed(1)} km from search center`;
+            metaRow.appendChild(distSpan);
+        }
+
+        const title = document.createElement('h2');
+        title.style.cssText = 'font-size:1.12rem; color:var(--tp-navy); margin:0.18rem 0 0; line-height:1.3;';
+        title.textContent = hotel.name;
+
+        body.appendChild(metaRow);
+        body.appendChild(title);
+
+        if (hotel.address?.formatted) {
+            const addr = document.createElement('p');
+            addr.style.cssText = 'font-size:0.85rem; color:var(--text-body); line-height:1.45;';
+            addr.textContent = hotel.address.formatted;
+            body.appendChild(addr);
+        }
+
+        // Only display mapped OSM details — never fabricate missing attributes
+        const detailsList = [];
+        if (hotel.stars) detailsList.push(`${hotel.stars}★ (OSM)`);
+        if (typeof hotel.rooms === 'number') detailsList.push(`${hotel.rooms} rooms`);
+        if (hotel.brand) detailsList.push(`Brand: ${hotel.brand}`);
+        else if (hotel.operator) detailsList.push(`Operator: ${hotel.operator}`);
+        if (hotel.phone) detailsList.push(`Tel: ${hotel.phone}`);
+        if (hotel.internetAccess) detailsList.push(`Internet: ${hotel.internetAccess}`);
+        if (hotel.wheelchair) detailsList.push(`Wheelchair: ${hotel.wheelchair}`);
+        if (hotel.checkIn || hotel.checkOut) {
+            const timing = [hotel.checkIn ? `In ${hotel.checkIn}` : '', hotel.checkOut ? `Out ${hotel.checkOut}` : '']
+                .filter(Boolean)
+                .join(' · ');
+            if (timing) detailsList.push(timing);
+        }
+
+        if (detailsList.length > 0) {
+            const tagsWrap = document.createElement('div');
+            tagsWrap.className = 'hotel-tags-list';
+            detailsList.forEach((txt) => {
+                const chip = document.createElement('span');
+                chip.className = 'hotel-tag-chip';
+                chip.textContent = txt;
+                tagsWrap.appendChild(chip);
+            });
+            body.appendChild(tagsWrap);
+        }
+
+        // Actions footer
+        const actions = document.createElement('div');
+        actions.className = 'hotel-card-actions';
+
+        // Strict requirement: show "Visit Official Website" ONLY when verified safe URL exists
+        if (hotel.website && isSafeExternalHttpUrl(hotel.website)) {
+            const siteLink = document.createElement('a');
+            siteLink.href = hotel.website;
+            siteLink.target = '_blank';
+            siteLink.rel = 'noopener noreferrer';
+            siteLink.className = 'btn-official-site';
+            siteLink.textContent = 'Visit Official Website ↗';
+            actions.appendChild(siteLink);
+        }
+
+        // Distinct direct booking link ONLY when explicitly mapped separately in OSM
+        if (hotel.directBookingUrl && isSafeExternalHttpUrl(hotel.directBookingUrl)) {
+            const bookLink = document.createElement('a');
+            bookLink.href = hotel.directBookingUrl;
+            bookLink.target = '_blank';
+            bookLink.rel = 'noopener noreferrer';
+            bookLink.className = 'btn-direct-booking';
+            bookLink.textContent = 'Direct Booking ↗';
+            actions.appendChild(bookLink);
+        }
+
+        if (window.TripUI?.isValidCoordinate(hotel.latitude, hotel.longitude)) {
+            const mapBtn = document.createElement('button');
+            mapBtn.type = 'button';
+            mapBtn.className = 'tp-btn-sm';
+            mapBtn.textContent = 'View on Map';
+            mapBtn.addEventListener('click', () => focusHotelOnMap(hotel));
+            actions.appendChild(mapBtn);
+        }
+
+        const planLink = document.createElement('a');
+        planLink.href = buildPlannerHotelUrl(hotel, searchCenter);
+        planLink.className = 'tp-btn-sm tp-btn-primary';
+        planLink.textContent = 'Plan →';
+        actions.appendChild(planLink);
+
+        body.appendChild(actions);
+
+        // Secondary subtle details row (coordinates + honest website status)
+        const secondaryRow = document.createElement('div');
+        secondaryRow.className = 'hotel-secondary-meta';
+
+        const websiteNote = document.createElement('span');
+        websiteNote.textContent = hotel.website
+            ? 'Verified OSM website'
+            : 'Official website not listed on OpenStreetMap';
+        secondaryRow.appendChild(websiteNote);
+
+        if (window.TripUI?.isValidCoordinate(hotel.latitude, hotel.longitude)) {
+            const coordMeta = document.createElement('span');
+            coordMeta.textContent = `Lat ${Number(hotel.latitude).toFixed(4)}, Lng ${Number(hotel.longitude).toFixed(4)}`;
+            secondaryRow.appendChild(coordMeta);
+        }
+
+        body.appendChild(secondaryRow);
+
+        card.appendChild(media);
+        card.appendChild(body);
+        viewport.appendChild(card);
+    });
+}
+
+// -----------------------------------------------------------------------------
+// Leaflet Map Integration (Exact Hotel Coordinates, Street-Level Zoom, Safe Popups)
+// -----------------------------------------------------------------------------
+
+function createHotelMarkerIcon(isSelected) {
+    return L.divIcon({
+        className: isSelected ? 'custom-hotel-marker-selected' : 'custom-hotel-marker',
+        html: isSelected
+            ? '<div class="tp-hotel-pin-selected" aria-label="Selected hotel"></div>'
+            : '<div class="tp-hotel-pin" aria-label="Hotel location"></div>',
+        iconSize: isSelected ? [30, 30] : [22, 22],
+        iconAnchor: isSelected ? [15, 30] : [11, 22],
+        popupAnchor: isSelected ? [0, -28] : [0, -20],
+    });
+}
+
+function setHotelViewMode(mode, options = {}) {
+    const skipFitBounds = Boolean(options.skipFitBounds);
+    currentHotelViewMode = mode === 'split' ? 'split' : 'grid';
+    const layout = document.getElementById('hotel-discovery-layout');
+    const gridBtn = document.getElementById('btn-hotel-view-grid');
+    const splitBtn = document.getElementById('btn-hotel-view-split');
+
+    if (layout) layout.classList.toggle('split-map-mode', currentHotelViewMode === 'split');
+    if (gridBtn) gridBtn.classList.toggle('active', currentHotelViewMode === 'grid');
+    if (splitBtn) splitBtn.classList.toggle('active', currentHotelViewMode === 'split');
+
+    if (currentHotelViewMode === 'split') {
+        initHotelMapIfNeeded(currentSearchCenter);
+        if (hotelMapInstance) {
+            hotelMapInstance.invalidateSize({ animate: false });
+            syncHotelMapMarkers(currentDiscoveredHotels, currentSearchCenter, { skipFitBounds });
+            requestAnimationFrame(() => {
+                hotelMapInstance?.invalidateSize({ animate: false });
+            });
+        }
+    }
+}
+
+function initHotelMapIfNeeded(initialCenter = null) {
+    if (hotelMapInstance || typeof L === 'undefined') return;
+    const mapEl = document.getElementById('hotel-leaflet-map');
+    if (!mapEl) return;
+
+    const firstValidHotel = (currentDiscoveredHotels || []).find((h) =>
+        window.TripUI?.isValidCoordinate(h.latitude, h.longitude)
+    );
+    const startCoords =
+        (initialCenter && window.TripUI?.toLeafletLatLng(initialCenter.latitude, initialCenter.longitude)) ||
+        (firstValidHotel && window.TripUI?.toLeafletLatLng(firstValidHotel.latitude, firstValidHotel.longitude)) ||
+        [20, 0];
+    const startZoom = startCoords[0] === 20 && startCoords[1] === 0 ? 2 : 13;
+
+    hotelMapInstance = L.map('hotel-leaflet-map').setView(startCoords, startZoom);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+    }).addTo(hotelMapInstance);
+
+    const onResize = window.TripUI
+        ? window.TripUI.debounce(() => hotelMapInstance?.invalidateSize(), 150)
+        : () => hotelMapInstance?.invalidateSize();
+    window.addEventListener('resize', onResize, { passive: true });
+}
+
+function buildSafeHotelPopupNode(hotel, latLng) {
+    const container = document.createElement('div');
+    container.style.cssText = 'font-family:inherit; min-width:205px; max-width:265px;';
+
+    const cat = document.createElement('span');
+    cat.style.cssText = 'display:inline-block; font-size:0.68rem; font-weight:700; text-transform:uppercase; color:#1d4ed8; background:#dbeafe; padding:0.15rem 0.45rem; border-radius:999px; margin-bottom:0.35rem;';
+    cat.textContent = hotel.categoryLabel || 'Accommodation';
+    container.appendChild(cat);
+
+    const heading = document.createElement('h4');
+    heading.style.cssText = 'margin:0 0 0.25rem; color:#0b2545; font-size:0.95rem;';
+    heading.textContent = hotel.name;
+    container.appendChild(heading);
+
+    if (hotel.address?.formatted) {
+        const addr = document.createElement('p');
+        addr.style.cssText = 'margin:0 0 0.3rem; font-size:0.78rem; color:#475569; line-height:1.35;';
+        addr.textContent = hotel.address.formatted;
+        container.appendChild(addr);
+    }
+
+    if (hotel.phone) {
+        const phoneEl = document.createElement('div');
+        phoneEl.style.cssText = 'font-size:0.76rem; color:#334155; margin-bottom:0.25rem;';
+        phoneEl.textContent = `Phone: ${hotel.phone}`;
+        container.appendChild(phoneEl);
+    }
+
+    const coordLine = document.createElement('div');
+    coordLine.style.cssText = 'font-size:0.72rem; color:#64748b; margin-bottom:0.45rem;';
+    const distPart =
+        typeof hotel.distanceKm === 'number' && Number.isFinite(hotel.distanceKm)
+            ? ` · ${hotel.distanceKm.toFixed(1)} km from search center`
+            : '';
+    coordLine.textContent = `Lat ${latLng[0].toFixed(4)}, Lng ${latLng[1].toFixed(4)}${distPart}`;
+    container.appendChild(coordLine);
+
+    if (hotel.website && isSafeExternalHttpUrl(hotel.website)) {
+        const link = document.createElement('a');
+        link.href = hotel.website;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.className = 'btn-official-site';
+        link.style.cssText = 'padding:0.38rem 0.72rem; font-size:0.76rem;';
+        link.textContent = 'Visit Official Website ↗';
+        container.appendChild(link);
+    }
+
+    return container;
+}
+
+function syncHotelMapMarkers(hotels, fallbackCenter = null, options = {}) {
+    if (!hotelMapInstance || typeof L === 'undefined') return;
+    const skipFitBounds = Boolean(options.skipFitBounds);
+
+    hotelMapMarkers.forEach((marker) => hotelMapInstance.removeLayer(marker));
+    hotelMapMarkers.clear();
+
+    const validPoints = [];
+
+    (hotels || []).forEach((hotel) => {
+        const latLng = window.TripUI?.toLeafletLatLng(hotel.latitude, hotel.longitude);
+        if (!latLng) return;
+
+        const isSelected = Boolean(selectedHotelId && hotel.id === selectedHotelId);
+        const marker = L.marker(latLng, {
+            icon: createHotelMarkerIcon(isSelected),
+            zIndexOffset: isSelected ? 1000 : 0,
+        }).addTo(hotelMapInstance);
+
+        marker.bindPopup(buildSafeHotelPopupNode(hotel, latLng));
+        marker.on('click', () => {
+            selectedHotelId = hotel.id;
+            highlightFocusedHotelCard(hotel.id);
+        });
+        hotelMapMarkers.set(hotel.id, marker);
+        validPoints.push(latLng);
+    });
+
+    if (!skipFitBounds) {
+        if (validPoints.length > 0) {
+            fitHotelMapBounds(validPoints);
+        } else if (fallbackCenter && window.TripUI?.toLeafletLatLng(fallbackCenter.latitude, fallbackCenter.longitude)) {
+            const centerLatLng = window.TripUI.toLeafletLatLng(fallbackCenter.latitude, fallbackCenter.longitude);
+            hotelMapInstance.setView(centerLatLng, 13);
+        }
+    }
+}
+
+function fitHotelMapBounds(explicitPoints) {
+    if (!hotelMapInstance) return;
+    const pts =
+        explicitPoints ||
+        Array.from(hotelMapMarkers.values()).map((m) => {
+            const ll = m.getLatLng();
+            return [ll.lat, ll.lng];
+        });
+
+    if (pts.length === 1) {
+        hotelMapInstance.setView(pts[0], 16);
+    } else if (pts.length > 1) {
+        hotelMapInstance.fitBounds(pts, { padding: [36, 36], maxZoom: 15 });
+    }
+}
+
+function highlightFocusedHotelCard(hotelId) {
+    document.querySelectorAll('#hotel-cards-viewport .deal-card.is-map-focused').forEach((el) => {
+        el.classList.remove('is-map-focused');
+    });
+    if (!hotelId || typeof document.querySelector !== 'function') return;
+    const escapedId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(hotelId)
+            : String(hotelId).replace(/["\\]/g, '\\$&');
+    const targetCard = document.querySelector(`#hotel-cards-viewport .deal-card[data-hotel-id="${escapedId}"]`);
+    if (targetCard) targetCard.classList.add('is-map-focused');
+}
+
+function focusHotelOnMap(hotel) {
+    const latLng = window.TripUI?.toLeafletLatLng(hotel.latitude, hotel.longitude);
+    if (!latLng) {
+        window.TripUI?.showToast('Valid coordinates are not available for this hotel.', 'error');
+        return;
+    }
+
+    selectedHotelId = hotel.id;
+    highlightFocusedHotelCard(hotel.id);
+
+    // Switch into Split Map View synchronously WITHOUT competing fitBounds override
+    if (currentHotelViewMode !== 'split') {
+        setHotelViewMode('split', { skipFitBounds: true });
+    } else {
+        initHotelMapIfNeeded(currentSearchCenter);
+        syncHotelMapMarkers(currentDiscoveredHotels, currentSearchCenter, { skipFitBounds: true });
+    }
+
+    if (!hotelMapInstance) return;
+
+    // Ensure accurate street-level centering at the selected hotel's exact [lat, lng]
+    hotelMapInstance.invalidateSize({ animate: false });
+    hotelMapInstance.setView(latLng, 17, { animate: false });
+
+    let marker = hotelMapMarkers.get(hotel.id);
+    if (!marker) {
+        marker = L.marker(latLng, {
+            icon: createHotelMarkerIcon(true),
+            zIndexOffset: 1000,
+        }).addTo(hotelMapInstance);
+        marker.bindPopup(buildSafeHotelPopupNode(hotel, latLng));
+        hotelMapMarkers.set(hotel.id, marker);
+    }
+
+    marker.openPopup();
+
+    // Re-confirm size & center on next frame after CSS grid reflow completes
+    requestAnimationFrame(() => {
+        if (!hotelMapInstance) return;
+        hotelMapInstance.invalidateSize({ animate: false });
+        hotelMapInstance.setView(latLng, 17, { animate: false });
+        marker.openPopup();
+    });
+
+    if (window.innerWidth <= 980) {
+        document.getElementById('hotel-leaflet-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Existing Flights & Tour Packages Marketplace Display (Preserved)
+// -----------------------------------------------------------------------------
 
 function compileMarketplaceGridDisplay(typeKey) {
     const viewContainer = document.getElementById('marketplace-cards-viewport');
@@ -188,10 +1061,17 @@ function compileMarketplaceGridDisplay(typeKey) {
         mediaWrap.className = 'deal-media-wrap';
 
         const img = document.createElement('img');
-        img.src = dealItem.img;
         img.alt = dealItem.title;
         img.className = 'deal-img-frame';
         img.loading = 'lazy';
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => {
+            if (window.TripUI?.createSafeImageFallbackNode) {
+                img.replaceWith(window.TripUI.createSafeImageFallbackNode(`${dealItem.title} — photo unavailable`));
+            }
+        };
+        img.src = dealItem.img;
         mediaWrap.appendChild(img);
 
         if (dealItem.badge) {
@@ -242,7 +1122,7 @@ function compileMarketplaceGridDisplay(typeKey) {
         const actionBtn = document.createElement('button');
         actionBtn.type = 'button';
         actionBtn.className = 'btn-booking-action';
-        actionBtn.textContent = 'Lock Deal';
+        actionBtn.textContent = 'Plan Trip →';
         actionBtn.addEventListener('click', () => triggerMockBookingFulfillment(dealItem.id, dealItem.title, dealItem));
 
         footer.appendChild(priceWrap);
@@ -263,18 +1143,17 @@ function triggerMockBookingFulfillment(assetId, assetName, dealItem = null) {
     if (window.TripUI && typeof window.TripUI.openModal === 'function') {
         const dest = dealItem?.cityDest || '';
         window.TripUI.openModal({
-            title: 'Deal Reserved in TripPlanner',
-            bodyText: `Member rate locked for "${assetName}" (${dealItem ? `${dealItem.price} / ${dealItem.metric}` : `ID #${assetId}`}).`,
+            title: 'Plan With Reference Estimate',
+            bodyText: `Use "${assetName}" (${dealItem ? `${dealItem.price} / ${dealItem.metric}` : `Ref #${assetId}`}) as a planning estimate in TripPlanner.`,
             bodyLines: [
                 dealItem ? `Location / Route: ${dealItem.location}` : `Reference Code: #${assetId}`,
-                dealItem ? `Included Benefit: ${dealItem.perk}` : 'Status: Active rate hold'
+                dealItem ? `Included Highlight: ${dealItem.perk}` : 'Note: Reference planning estimate (external booking is not processed here).'
             ],
-            primaryText: dest ? 'Add to Trip in Planner →' : 'Open Planner →',
+            primaryText: dest ? 'Continue to Planner →' : 'Open Planner →',
             cancelText: 'Keep Browsing',
             onPrimary: () => {
                 window.location.href = dest ? `planner.html?dest=${encodeURIComponent(dest)}` : 'planner.html';
             }
         });
-        window.TripUI.showToast(`Locked offer: ${assetName}`, 'success');
     }
 }

@@ -6,10 +6,17 @@ import {
   getCountryByCode,
   getStatesForCountry,
 } from "@/lib/geo/countryDirectory";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { geoDiscoverQuerySchema } from "@/lib/validation/geoSchemas";
 
 export async function GET(req: NextRequest) {
   try {
+    const rateLimited = checkRateLimit(req, {
+      namespace: "geo-discover",
+      maxRequests: 60,
+      windowMs: 60 * 1000,
+    });
+    if (rateLimited) return rateLimited;
     const raw = Object.fromEntries(req.nextUrl.searchParams.entries());
     const parsed = geoDiscoverQuerySchema.parse(raw);
 

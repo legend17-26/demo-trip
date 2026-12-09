@@ -16,6 +16,8 @@ const DISCOVERY_CATEGORIES = [
     { key: 'adventure', label: 'Adventure & Sports' },
     { key: 'wildlife', label: 'Wildlife & Safari' },
     { key: 'family', label: 'Family Fun' },
+    { key: 'shopping', label: 'Shopping Areas' },
+    { key: 'entertainment', label: 'Entertainment' },
     { key: 'hidden_gem', label: 'Hidden Gems' }
 ];
 
@@ -218,8 +220,58 @@ document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const initialQuery = params.get('query') || params.get('dest') || '';
     const countryParam = params.get('country') || '';
+    const countryCodeParam = (params.get('countryCode') || '').trim().toUpperCase();
+    const regionParam = params.get('region') || '';
+    const placeIdParam = params.get('placeId') || '';
+    const latParam = params.get('lat');
+    const lngParam = params.get('lng');
+    const parsedLat = latParam !== null && latParam !== '' ? Number(latParam) : NaN;
+    const parsedLng = lngParam !== null && lngParam !== '' ? Number(lngParam) : NaN;
+    const hasExactCoords =
+        window.TripUI &&
+        window.TripUI.isValidCoordinate(parsedLat, parsedLng) &&
+        !(parsedLat === 0 && parsedLng === 0);
 
-    if (initialQuery) {
+    if (hasExactCoords) {
+        // Use the explicitly selected coordinates directly WITHOUT re-geocoding ambiguous text
+        const storedPlace = window.TripUI.getSelectedDestination?.();
+        const matchingStored =
+            storedPlace && (!placeIdParam || storedPlace.placeId === placeIdParam) ? storedPlace : null;
+
+        const displayLabel =
+            initialQuery ||
+            matchingStored?.displayName ||
+            [matchingStored?.name, matchingStored?.country].filter(Boolean).join(', ') ||
+            'Selected Destination';
+
+        const searchBar = document.getElementById('destination-search-bar');
+        if (searchBar) searchBar.value = displayLabel;
+
+        currentCenter = {
+            placeId: placeIdParam || matchingStored?.placeId || null,
+            latitude: parsedLat,
+            longitude: parsedLng,
+            placeName: matchingStored?.name || initialQuery.split(',')[0].trim() || displayLabel,
+            regionName: regionParam || matchingStored?.region || '',
+            country: countryParam || matchingStored?.country || '',
+            countryCode: countryCodeParam || matchingStored?.countryCode || '',
+        };
+
+        window.TripUI.setSelectedDestination?.({
+            placeId: currentCenter.placeId || `selected:${parsedLat.toFixed(5)}_${parsedLng.toFixed(5)}`,
+            name: currentCenter.placeName,
+            region: currentCenter.regionName || null,
+            country: currentCenter.country,
+            countryCode: currentCenter.countryCode,
+            formattedAddress: displayLabel,
+            latitude: parsedLat,
+            longitude: parsedLng,
+            placeType: params.get('placeType') || matchingStored?.placeType || 'place',
+            category: matchingStored?.category || 'place',
+        });
+
+        await runLiveDiscovery({ reset: true });
+    } else if (initialQuery) {
         const searchBar = document.getElementById('destination-search-bar');
         if (searchBar) searchBar.value = initialQuery;
         await executeDirectGlobalSearch(initialQuery);
@@ -327,7 +379,11 @@ function renderCountryDrawerGrid(countries) {
             const drawer = document.getElementById('country-directory-drawer');
             if (drawer) drawer.style.display = 'none';
             const toggleBtn = document.getElementById('btn-toggle-country-drawer');
-            if (toggleBtn) toggleBtn.textContent = 'Browse All 250 Countries';
+            if (toggleBtn) {
+                const labelSpan = toggleBtn.querySelector('span');
+                if (labelSpan) labelSpan.textContent = 'Browse All 250 Countries';
+                else toggleBtn.textContent = 'Browse All 250 Countries';
+            }
         });
         grid.appendChild(btn);
     });
@@ -1285,89 +1341,263 @@ function initializeSearchAutocomplete() {
     const suggestionBox = document.getElementById('search-autocomplete-box');
     if (!searchInput || !suggestionBox) return;
 
-    const runDebouncedTypeahead = window.TripUI.debounce(async (query) => {
-        if (query.length < 2) {
-            suggestionBox.style.display = 'none';
+    let debounceTimer = null;
+    let searchSeq = 0;
+    let activeAbort = null;
+    let suggestions = [];
+    let highlightedIdx = -1;
+    const queryCache = new Map();
+
+    function closeSuggestions() {
+        suggestionBox.style.display = 'none';
+        suggestionBox.innerHTML = '';
+        suggestions = [];
+        highlightedIdx = -1;
+    }
+
+    function setHighlight(idx) {
+        const rows = suggestionBox.querySelectorAll('.autocomplete-row');
+        rows.forEach((row, i) => {
+            const active = i === idx;
+            row.style.backgroundColor = active ? '#eff6ff' : '';
+            row.setAttribute('aria-selected', active ? 'true' : 'false');
+            if (active) row.scrollIntoView({ block: 'nearest' });
+        });
+        highlightedIdx = idx;
+    }
+
+    function renderStatusRow(message, isError = false) {
+        suggestions = [];
+        highlightedIdx = -1;
+        suggestionBox.innerHTML = '';
+        const statusRow = document.createElement('div');
+        statusRow.style.cssText = `padding:0.9rem 1.15rem; font-size:0.88rem; color:${isError ? '#dc2626' : '#64748b'};`;
+        statusRow.textContent = message;
+        suggestionBox.appendChild(statusRow);
+        suggestionBox.style.display = 'block';
+    }
+
+    function renderSuggestionList(places, query) {
+        suggestionBox.innerHTML = '';
+        suggestions = places;
+        highlightedIdx = -1;
+
+        if (places.length === 0) {
+            renderStatusRow(`No places found for "${query}". Try removing the country filter or checking spelling.`);
             return;
         }
 
-        try {
-            const params = new URLSearchParams({ q: query, limit: '8' });
-            if (selectedCountry?.isoCode) {
-                params.set('countryCode', selectedCountry.isoCode);
-            }
-            const res = await window.TripUI.apiFetch(`/api/geo/search?${params.toString()}`);
-            const places = res.data?.places || [];
+        places.forEach((place, idx) => {
+            const row = document.createElement('div');
+            row.className = 'autocomplete-row';
+            row.setAttribute('role', 'option');
 
-            const badge = document.getElementById('geo-provider-badge');
-            if (badge && res.data?.provider) {
-                badge.textContent = `Provider: ${res.data.provider}`;
-            }
+            const left = document.createElement('div');
+            left.style.minWidth = '0';
 
-            suggestionBox.innerHTML = '';
-            if (places.length === 0) {
-                const emptyRow = document.createElement('div');
-                emptyRow.style.cssText = 'padding:0.9rem 1.15rem; color:#64748b; font-size:0.88rem;';
-                emptyRow.textContent = 'No places found for that query. Try removing the country filter or checking spelling.';
-                suggestionBox.appendChild(emptyRow);
-                suggestionBox.style.display = 'block';
-                return;
-            }
+            const title = document.createElement('strong');
+            title.style.cssText = 'display:block; color:var(--tp-navy); font-size:0.92rem;';
+            title.textContent = place.name;
 
-            places.forEach((place) => {
-                const row = document.createElement('div');
-                row.className = 'autocomplete-row';
+            const subParts = [place.city, place.region, place.country].filter(
+                (v, i, arr) => v && v.toLowerCase() !== (place.name || '').toLowerCase() && arr.indexOf(v) === i
+            );
+            const sub = document.createElement('span');
+            sub.style.cssText = 'font-size:0.78rem; color:var(--text-light);';
+            sub.textContent = subParts.length ? subParts.join(', ') : (place.formattedAddress || '');
 
-                const left = document.createElement('div');
-                const title = document.createElement('strong');
-                title.style.cssText = 'display:block; color:var(--tp-navy); font-size:0.92rem;';
-                title.textContent = place.name;
+            left.appendChild(title);
+            left.appendChild(sub);
 
-                const sub = document.createElement('span');
-                sub.style.cssText = 'font-size:0.78rem; color:var(--text-light);';
-                sub.textContent = place.formattedAddress;
+            const rightBadge = document.createElement('span');
+            rightBadge.className = 'tp-badge tp-badge-active';
+            rightBadge.style.flexShrink = '0';
+            rightBadge.textContent = (place.category || 'place').replace(/_/g, ' ');
 
-                left.appendChild(title);
-                left.appendChild(sub);
-
-                const rightBadge = document.createElement('span');
-                rightBadge.className = 'tp-badge tp-badge-active';
-                rightBadge.style.flexShrink = '0';
-                rightBadge.textContent = place.category;
-
-                row.appendChild(left);
-                row.appendChild(rightBadge);
-                row.addEventListener('click', () => {
-                    searchInput.value = place.formattedAddress || place.name;
-                    suggestionBox.style.display = 'none';
-                    focusDiscoveredPlace(place);
-                });
-                suggestionBox.appendChild(row);
+            row.appendChild(left);
+            row.appendChild(rightBadge);
+            row.addEventListener('mouseenter', () => setHighlight(idx));
+            row.addEventListener('click', () => {
+                searchInput.value = place.formattedAddress || place.name;
+                closeSuggestions();
+                focusDiscoveredPlace(place);
             });
+            suggestionBox.appendChild(row);
+        });
 
-            suggestionBox.style.display = 'block';
-        } catch (err) {
-            console.warn('Autocomplete failed:', err);
-        }
-    }, 280);
+        suggestionBox.style.display = 'block';
+    }
 
     searchInput.addEventListener('input', (e) => {
-        runDebouncedTypeahead(e.target.value.trim());
+        const query = e.target.value.trim();
+        clearTimeout(debounceTimer);
+        if (activeAbort) {
+            activeAbort.abort();
+            activeAbort = null;
+        }
+
+        if (query.length < 2) {
+            closeSuggestions();
+            return;
+        }
+
+        const cacheKey = `${selectedCountry?.isoCode || ''}:${query.toLowerCase()}`;
+        if (queryCache.has(cacheKey)) {
+            renderSuggestionList(queryCache.get(cacheKey), query);
+            return;
+        }
+
+        debounceTimer = setTimeout(async () => {
+            const seq = ++searchSeq;
+            activeAbort = new AbortController();
+            renderStatusRow('Searching destinations...');
+
+            try {
+                const params = new URLSearchParams({ q: query, autocomplete: 'true', limit: '8' });
+                if (selectedCountry?.isoCode) {
+                    params.set('countryCode', selectedCountry.isoCode);
+                }
+                const res = await fetch(`/api/geo/search?${params.toString()}`, {
+                    headers: { Accept: 'application/json' },
+                    signal: activeAbort.signal,
+                });
+                if (seq !== searchSeq) return;
+                if (!res.ok) {
+                    renderStatusRow('Unable to search destinations right now. Please try again.', true);
+                    return;
+                }
+                const payload = await res.json();
+                if (seq !== searchSeq) return;
+
+                const places = (payload.data?.places || []).filter((p) =>
+                    window.TripUI.isValidCoordinate(p.latitude, p.longitude)
+                );
+
+                const badge = document.getElementById('geo-provider-badge');
+                if (badge && payload.data?.provider) {
+                    badge.textContent = `Provider: ${payload.data.provider}`;
+                }
+
+                queryCache.set(cacheKey, places);
+                renderSuggestionList(places, query);
+            } catch (err) {
+                if (err.name === 'AbortError' || seq !== searchSeq) return;
+                console.warn('Autocomplete failed:', err);
+                renderStatusRow('Network error while searching destinations.', true);
+            } finally {
+                if (seq === searchSeq) activeAbort = null;
+            }
+        }, 180);
     });
 
     searchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'ArrowDown' && suggestions.length > 0 && suggestionBox.style.display !== 'none') {
             e.preventDefault();
-            suggestionBox.style.display = 'none';
-            executeDirectGlobalSearch();
+            setHighlight(highlightedIdx < suggestions.length - 1 ? highlightedIdx + 1 : 0);
+        } else if (e.key === 'ArrowUp' && suggestions.length > 0 && suggestionBox.style.display !== 'none') {
+            e.preventDefault();
+            setHighlight(highlightedIdx > 0 ? highlightedIdx - 1 : suggestions.length - 1);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (suggestionBox.style.display !== 'none' && highlightedIdx >= 0 && suggestions[highlightedIdx]) {
+                const chosen = suggestions[highlightedIdx];
+                searchInput.value = chosen.formattedAddress || chosen.name;
+                closeSuggestions();
+                focusDiscoveredPlace(chosen);
+            } else {
+                closeSuggestions();
+                executeDirectGlobalSearch();
+            }
+        } else if (e.key === 'Escape') {
+            closeSuggestions();
         }
     });
 
     document.addEventListener('click', (e) => {
         if (e.target !== searchInput && !suggestionBox.contains(e.target)) {
-            suggestionBox.style.display = 'none';
+            closeSuggestions();
         }
     });
+}
+
+let destGeolocationPending = false;
+
+async function useCurrentLocationInExplorer() {
+    if (destGeolocationPending) return;
+    if (!window.TripUI || typeof window.TripUI.requestBrowserLocation !== 'function') {
+        window.TripUI?.showToast('Location services are unavailable in this browser.', 'error');
+        return;
+    }
+
+    const btn = document.getElementById('btn-dest-use-location');
+    const btnLabel = document.getElementById('btn-dest-use-location-label');
+    destGeolocationPending = true;
+    if (btn) btn.disabled = true;
+    if (btnLabel) btnLabel.textContent = 'Detecting...';
+    window.TripUI.showBanner('dest-location-status', 'Detecting your location...', 'info');
+
+    try {
+        const reading = await window.TripUI.requestBrowserLocation({
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 0,
+        });
+
+        let resolvedAddress = null;
+        let reverseFailed = false;
+        try {
+            const revRes = await window.TripUI.reverseGeocodeCoordinates(reading.latitude, reading.longitude);
+            resolvedAddress = revRes?.address || null;
+        } catch {
+            reverseFailed = true;
+        }
+
+        const placeLabel =
+            resolvedAddress?.city ||
+            resolvedAddress?.suburb ||
+            resolvedAddress?.state ||
+            'Current Location';
+
+        const addressDisplay = resolvedAddress?.formattedAddress
+            ? resolvedAddress.formattedAddress
+            : `${reading.latitude.toFixed(5)}, ${reading.longitude.toFixed(5)}`;
+
+        const bannerType = reading.accuracyInfo.isPoor ? 'warning' : 'success';
+        const warningSuffix = reading.accuracyInfo.warning ? ` ${reading.accuracyInfo.warning}` : '';
+        const reverseSuffix = reverseFailed ? ' (Address lookup unavailable; using coordinates.)' : '';
+
+        window.TripUI.showBanner(
+            'dest-location-status',
+            `Location found: ${addressDisplay} · Reported accuracy: ${reading.accuracyInfo.label}.${warningSuffix}${reverseSuffix}`,
+            bannerType
+        );
+
+        currentCenter = {
+            latitude: reading.latitude,
+            longitude: reading.longitude,
+            placeName: placeLabel,
+            country: resolvedAddress?.country || '',
+            countryCode: resolvedAddress?.countryCode || '',
+        };
+
+        const searchInput = document.getElementById('destination-search-bar');
+        if (searchInput && resolvedAddress?.formattedAddress) {
+            searchInput.value = resolvedAddress.formattedAddress;
+        }
+
+        await runLiveDiscovery({ reset: true });
+    } catch (err) {
+        const msg =
+            err?.message ||
+            'Unable to determine your location. Please enable location services or search manually.';
+        window.TripUI.showBanner('dest-location-status', msg, 'error');
+        window.TripUI.showToast(msg, 'error');
+        document.getElementById('destination-search-bar')?.focus();
+    } finally {
+        destGeolocationPending = false;
+        if (btn) btn.disabled = false;
+        if (btnLabel) btnLabel.textContent = 'Use My Location';
+    }
 }
 
 async function executeDirectGlobalSearch(overrideQuery) {
@@ -2121,16 +2351,18 @@ function renderPlacesCards(places, summaryText) {
         if (place.imageUrl) {
             media.classList.add('is-loading');
             const img = document.createElement('img');
-            img.src = place.imageUrl;
             img.alt = `${place.name}${place.country ? ', ' + place.country : ''}`;
             img.loading = 'lazy';
+            img.decoding = 'async';
+            img.referrerPolicy = 'no-referrer';
             img.style.opacity = '0';
 
             let retried = false;
-            img.onload = () => {
+            const markLoaded = () => {
                 media.classList.remove('is-loading');
                 img.style.opacity = '1';
             };
+            img.onload = markLoaded;
             img.onerror = () => {
                 if (!retried) {
                     retried = true;
@@ -2142,9 +2374,15 @@ function renderPlacesCards(places, summaryText) {
                 img.remove();
                 const overlay = media.querySelector('.dest-card-overlay');
                 if (overlay) overlay.remove();
+                const vBadge = media.querySelector('.dest-card-verified-badge');
+                if (vBadge) vBadge.remove();
                 media.appendChild(buildMediaFallbackNode(place));
             };
+            img.src = place.imageUrl;
             media.appendChild(img);
+            if (img.complete && img.naturalWidth > 0) {
+                markLoaded();
+            }
 
             const overlay = document.createElement('div');
             overlay.className = 'dest-card-overlay';
@@ -2632,14 +2870,15 @@ async function openAttractionDetailModal(place) {
     document.body.appendChild(backdrop);
 
     // Initialize Leaflet pin mini-map
-    if (typeof L !== 'undefined' && Number.isFinite(Number(place.latitude)) && Number.isFinite(Number(place.longitude))) {
+    const detailLatLng = window.TripUI?.toLeafletLatLng(place.latitude, place.longitude);
+    if (typeof L !== 'undefined' && detailLatLng) {
         try {
-            detailMiniMap = L.map(miniMapBox, { zoomControl: true }).setView([place.latitude, place.longitude], 13);
+            detailMiniMap = L.map(miniMapBox, { zoomControl: true }).setView(detailLatLng, 13);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '&copy; OpenStreetMap contributors',
-                maxZoom: 18,
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+                maxZoom: 19,
             }).addTo(detailMiniMap);
-            L.marker([place.latitude, place.longitude]).addTo(detailMiniMap).bindPopup(window.TripUI.escapeHtml(place.name)).openPopup();
+            L.marker(detailLatLng).addTo(detailMiniMap).bindPopup(window.TripUI.escapeHtml(place.name)).openPopup();
             setTimeout(() => detailMiniMap?.invalidateSize(), 120);
         } catch {
             // fallback gracefully if tile initialization unavailable in headless test
@@ -2788,8 +3027,17 @@ async function openAttractionDetailModal(place) {
 
         const photo = galleryPhotos[activeIdx];
         const img = document.createElement('img');
-        img.src = photo.url || photo.thumbnailUrl;
         img.alt = photo.caption || `${place.name} photo ${activeIdx + 1}`;
+        img.referrerPolicy = 'no-referrer';
+        img.decoding = 'async';
+        img.onerror = () => {
+            if (photo.thumbnailUrl && img.src !== photo.thumbnailUrl) {
+                img.src = photo.thumbnailUrl;
+                return;
+            }
+            img.replaceWith(window.TripUI.createSafeImageFallbackNode(`${place.name} — photo unavailable`));
+        };
+        img.src = photo.url || photo.thumbnailUrl;
         stage.appendChild(img);
 
         if (galleryPhotos.length > 1) {
@@ -2991,8 +3239,17 @@ async function openDestinationGallery(place) {
 
         const photo = photos[currentIndex];
         const mainImg = document.createElement('img');
-        mainImg.src = photo.url || photo.thumbnailUrl;
         mainImg.alt = photo.caption || `${place.name} photo ${currentIndex + 1}`;
+        mainImg.referrerPolicy = 'no-referrer';
+        mainImg.decoding = 'async';
+        mainImg.onerror = () => {
+            if (photo.thumbnailUrl && mainImg.src !== photo.thumbnailUrl) {
+                mainImg.src = photo.thumbnailUrl;
+                return;
+            }
+            mainImg.replaceWith(window.TripUI.createSafeImageFallbackNode(`${place.name} — photo unavailable`));
+        };
+        mainImg.src = photo.url || photo.thumbnailUrl;
         stage.appendChild(mainImg);
 
         if (photos.length > 1) {
@@ -3156,8 +3413,14 @@ function initDiscoveryMapIfNeeded() {
 
     discoveryMap = L.map('discovery-leaflet-map').setView([20, 10], 2);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors'
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
     }).addTo(discoveryMap);
+
+    const handleResize = window.TripUI
+        ? window.TripUI.debounce(() => discoveryMap?.invalidateSize(), 150)
+        : () => discoveryMap?.invalidateSize();
+    window.addEventListener('resize', handleResize, { passive: true });
 }
 
 function syncDiscoveryMapMarkers(places) {
@@ -3172,17 +3435,22 @@ function syncDiscoveryMapMarkers(places) {
     const esc = window.TripUI.escapeHtml;
 
     places.forEach((place) => {
-        if (!Number.isFinite(place.latitude) || !Number.isFinite(place.longitude)) return;
-        const marker = L.marker([place.latitude, place.longitude]).addTo(discoveryMap);
+        const latLng = window.TripUI.toLeafletLatLng(place.latitude, place.longitude);
+        if (!latLng) return;
+        const distBadge =
+            typeof place.distanceKm === 'number' && Number.isFinite(place.distanceKm)
+                ? ` · ${place.distanceKm.toFixed(1)} km`
+                : '';
+        const marker = L.marker(latLng).addTo(discoveryMap);
         marker.bindPopup(`
             <div style="font-family:inherit; min-width:185px;">
                 <strong style="color:#0b2545; font-size:0.92rem;">${esc(place.name)}</strong>
                 <div style="font-size:0.78rem; color:#475569; margin:0.2rem 0 0.45rem;">${esc(place.formattedAddress || '')}</div>
-                <span style="font-size:0.72rem; font-weight:700; text-transform:uppercase; color:#1d4ed8;">${esc(place.category)}</span>
+                <span style="font-size:0.72rem; font-weight:700; text-transform:uppercase; color:#1d4ed8;">${esc(place.category)}${esc(distBadge)}</span>
             </div>
         `);
         discoveryMarkers.push(marker);
-        bounds.push([place.latitude, place.longitude]);
+        bounds.push(latLng);
     });
 
     fitDiscoveryMapBounds(bounds);

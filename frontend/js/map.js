@@ -6,8 +6,21 @@
 let LEAFLET_MAP_INSTANCE = null;
 let ACTIVE_MAP_MARKERS_ARRAY = [];
 let ACTIVE_ROUTE_LINE = null;
+let GPS_LOCATION_MARKER = null;
+let GPS_ACCURACY_CIRCLE = null;
+let SELECTED_DESTINATION_MARKER = null;
+
 let CURRENT_ACTIVE_FILTER_KEY = 'all';
+let CURRENT_MAP_RADIUS_KM = 10;
+let CURRENT_MAP_SORT = 'distance';
+let CURRENT_MAP_OFFSET = 0;
+let CURRENT_MAP_HAS_MORE = false;
+let CURRENT_MAP_PLACES = [];
+let CURRENT_SELECTED_ANCHOR = null;
 let CURRENT_MAP_CENTER = { latitude: 35.6762, longitude: 139.6503, placeName: 'Tokyo', country: 'Japan' };
+let MAP_GEOLOCATION_PENDING = false;
+
+const MAP_PAGE_LIMIT = 18;
 
 document.addEventListener('DOMContentLoaded', async () => {
     if (window.TripUI) {
@@ -28,7 +41,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         await loadSavedTripOnMap(tripIdParam);
     } else if (modeParam === 'basket') {
         loadTripBasketRoute();
-    } else if (latParam && lngParam && Number.isFinite(Number(latParam)) && Number.isFinite(Number(lngParam))) {
+    } else if (latParam && lngParam && window.TripUI?.isValidCoordinate(Number(latParam), Number(lngParam))) {
         CURRENT_MAP_CENTER = {
             latitude: Number(latParam),
             longitude: Number(lngParam),
@@ -39,18 +52,47 @@ document.addEventListener('DOMContentLoaded', async () => {
             const inputEl = document.getElementById('map-search-query');
             if (inputEl) inputEl.value = cityParam;
         }
-        LEAFLET_MAP_INSTANCE?.setView([CURRENT_MAP_CENTER.latitude, CURRENT_MAP_CENTER.longitude], 13);
-        await discoverAtCenter(CURRENT_MAP_CENTER);
+        const ll = window.TripUI.toLeafletLatLng(CURRENT_MAP_CENTER.latitude, CURRENT_MAP_CENTER.longitude);
+        if (ll) LEAFLET_MAP_INSTANCE?.setView(ll, 13);
+        placeSelectedDestinationMarker({
+            name: CURRENT_MAP_CENTER.placeName,
+            latitude: CURRENT_MAP_CENTER.latitude,
+            longitude: CURRENT_MAP_CENTER.longitude,
+            formattedAddress: CURRENT_MAP_CENTER.placeName,
+            category: 'destination',
+        });
+        await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
     } else if (cityParam) {
         const inputEl = document.getElementById('map-search-query');
         if (inputEl) inputEl.value = cityParam;
         await jumpToCity(cityParam);
     } else {
         const basket = window.TripUI ? window.TripUI.getTripBasket() : [];
+        const storedDest = window.TripUI?.getSelectedDestination?.();
         if (basket.length > 0) {
             loadTripBasketRoute();
+        } else if (storedDest && window.TripUI?.isValidCoordinate(storedDest.latitude, storedDest.longitude)) {
+            const label = [storedDest.name, storedDest.country].filter(Boolean).join(', ');
+            CURRENT_MAP_CENTER = {
+                latitude: storedDest.latitude,
+                longitude: storedDest.longitude,
+                placeName: storedDest.name,
+                country: storedDest.country || '',
+            };
+            const inputEl = document.getElementById('map-search-query');
+            if (inputEl) inputEl.value = label;
+            const ll = window.TripUI.toLeafletLatLng(storedDest.latitude, storedDest.longitude);
+            if (ll) LEAFLET_MAP_INSTANCE?.setView(ll, 12);
+            placeSelectedDestinationMarker({
+                name: label,
+                latitude: storedDest.latitude,
+                longitude: storedDest.longitude,
+                formattedAddress: storedDest.formattedAddress || label,
+                category: storedDest.placeType || storedDest.category || 'destination',
+            });
+            await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
         } else {
-            await discoverAtCenter(CURRENT_MAP_CENTER);
+            await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
         }
     }
 });
@@ -59,19 +101,67 @@ function initializeLeafletMapEngine() {
     const canvasElement = document.getElementById('map-rendering-canvas');
     if (!canvasElement || typeof L === 'undefined') return;
 
-    LEAFLET_MAP_INSTANCE = L.map('map-rendering-canvas').setView(
-        [CURRENT_MAP_CENTER.latitude, CURRENT_MAP_CENTER.longitude],
-        12
-    );
+    const initialLatLng = window.TripUI?.toLeafletLatLng(
+        CURRENT_MAP_CENTER.latitude,
+        CURRENT_MAP_CENTER.longitude
+    ) || [35.6762, 139.6503];
+
+    LEAFLET_MAP_INSTANCE = L.map('map-rendering-canvas').setView(initialLatLng, 12);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
     }).addTo(LEAFLET_MAP_INSTANCE);
+
+    const handleResize = window.TripUI
+        ? window.TripUI.debounce(() => {
+            LEAFLET_MAP_INSTANCE?.invalidateSize();
+        }, 150)
+        : () => LEAFLET_MAP_INSTANCE?.invalidateSize();
+
+    window.addEventListener('resize', handleResize, { passive: true });
+    window.addEventListener('orientationchange', handleResize, { passive: true });
 }
 
 function updateActiveCityBadge(label) {
     const badge = document.getElementById('map-active-city-badge');
     if (badge) badge.textContent = label;
+}
+
+function setMapLocationStatus({ variant, title, detail, accuracyLabel, warning, showManualFallback = false }) {
+    const box = document.getElementById('map-location-status');
+    if (!box) return;
+    if (!variant) {
+        box.className = 'map-location-status';
+        box.innerHTML = '';
+        return;
+    }
+
+    const esc = window.TripUI ? window.TripUI.escapeHtml : (s) => String(s || '');
+    box.className = `map-location-status is-visible is-${variant}`;
+
+    const parts = [];
+    if (title) parts.push(`<strong style="display:block;">${esc(title)}</strong>`);
+    if (detail) parts.push(`<div style="margin-top:0.2rem;">${esc(detail)}</div>`);
+    if (accuracyLabel) {
+        parts.push(`<div class="map-location-meta"><span class="map-accuracy-pill">Reported accuracy: ${esc(accuracyLabel)}</span></div>`);
+    }
+    if (warning) {
+        parts.push(`<div style="margin-top:0.35rem; font-size:0.76rem; opacity:0.95;">${esc(warning)}</div>`);
+    }
+    if (showManualFallback) {
+        parts.push(`<button type="button" class="tp-btn-sm" style="margin-top:0.45rem;" onclick="focusManualMapSearch()">Search Destination Manually</button>`);
+    }
+
+    box.innerHTML = parts.join('');
+}
+
+function focusManualMapSearch() {
+    const input = document.getElementById('map-search-query');
+    if (input) {
+        input.focus();
+        input.select();
+    }
 }
 
 function clearMapLayers() {
@@ -84,53 +174,264 @@ function clearMapLayers() {
     }
 }
 
+function clearSelectedDestinationMarker() {
+    if (SELECTED_DESTINATION_MARKER && LEAFLET_MAP_INSTANCE) {
+        LEAFLET_MAP_INSTANCE.removeLayer(SELECTED_DESTINATION_MARKER);
+        SELECTED_DESTINATION_MARKER = null;
+    }
+}
+
+function clearGpsLocationOverlay() {
+    if (!LEAFLET_MAP_INSTANCE) return;
+    if (GPS_LOCATION_MARKER) {
+        LEAFLET_MAP_INSTANCE.removeLayer(GPS_LOCATION_MARKER);
+        GPS_LOCATION_MARKER = null;
+    }
+    if (GPS_ACCURACY_CIRCLE) {
+        LEAFLET_MAP_INSTANCE.removeLayer(GPS_ACCURACY_CIRCLE);
+        GPS_ACCURACY_CIRCLE = null;
+    }
+}
+
+function placeSelectedDestinationMarker(place) {
+    if (!LEAFLET_MAP_INSTANCE || !place) return;
+    const latLng = window.TripUI?.toLeafletLatLng(place.latitude, place.longitude);
+    if (!latLng) return;
+
+    clearSelectedDestinationMarker();
+
+    const destIcon = L.divIcon({
+        className: 'custom-dest-marker',
+        html: '<div class="tp-dest-pin" aria-label="Selected destination"></div>',
+        iconSize: [26, 26],
+        iconAnchor: [13, 26],
+        popupAnchor: [0, -24],
+    });
+
+    const esc = window.TripUI ? window.TripUI.escapeHtml : (s) => String(s || '');
+    SELECTED_DESTINATION_MARKER = L.marker(latLng, { icon: destIcon, zIndexOffset: 500 }).addTo(LEAFLET_MAP_INSTANCE);
+    SELECTED_DESTINATION_MARKER.bindPopup(`
+        <div style="font-family:inherit; min-width:200px; max-width:250px;">
+            <span style="display:inline-block; font-size:0.7rem; font-weight:700; text-transform:uppercase; color:#c2410c; background:#ffedd5; padding:0.15rem 0.45rem; border-radius:999px; margin-bottom:0.35rem;">Selected Destination</span>
+            <h4 style="margin:0 0 0.25rem; color:#0b2545; font-size:0.95rem;">${esc(place.name)}</h4>
+            ${place.formattedAddress ? `<p style="margin:0 0 0.3rem; font-size:0.78rem; color:#475569;">${esc(place.formattedAddress)}</p>` : ''}
+            <div style="font-size:0.72rem; color:#64748b;">${latLng[0].toFixed(5)}, ${latLng[1].toFixed(5)}</div>
+        </div>
+    `);
+}
+
+function placeGpsLocationMarker(reading, resolvedAddress) {
+    if (!LEAFLET_MAP_INSTANCE || !reading) return;
+    const latLng = window.TripUI?.toLeafletLatLng(reading.latitude, reading.longitude);
+    if (!latLng) return;
+
+    clearGpsLocationOverlay();
+
+    const gpsIcon = L.divIcon({
+        className: 'custom-gps-marker',
+        html: '<div class="tp-gps-pin" aria-label="Your current location"></div>',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+        popupAnchor: [0, -10],
+    });
+
+    if (typeof reading.accuracy === 'number' && Number.isFinite(reading.accuracy) && reading.accuracy > 0) {
+        GPS_ACCURACY_CIRCLE = L.circle(latLng, {
+            radius: Math.min(reading.accuracy, 25000),
+            color: '#2563eb',
+            weight: 1.5,
+            opacity: 0.55,
+            fillColor: '#3b82f6',
+            fillOpacity: 0.14,
+            interactive: false,
+        }).addTo(LEAFLET_MAP_INSTANCE);
+    }
+
+    const esc = window.TripUI ? window.TripUI.escapeHtml : (s) => String(s || '');
+    const addressLine = resolvedAddress?.formattedAddress
+        ? `<p style="margin:0 0 0.3rem; font-size:0.78rem; color:#334155; line-height:1.35;">${esc(resolvedAddress.formattedAddress)}</p>`
+        : '';
+    const accuracyText = reading.accuracyInfo?.label || 'Accuracy not reported';
+    const timeLabel = new Date(reading.timestamp).toLocaleTimeString();
+
+    GPS_LOCATION_MARKER = L.marker(latLng, { icon: gpsIcon, zIndexOffset: 700 }).addTo(LEAFLET_MAP_INSTANCE);
+    GPS_LOCATION_MARKER.bindPopup(`
+        <div style="font-family:inherit; min-width:210px; max-width:260px;">
+            <span style="display:inline-block; font-size:0.7rem; font-weight:700; text-transform:uppercase; color:#1d4ed8; background:#dbeafe; padding:0.15rem 0.45rem; border-radius:999px; margin-bottom:0.35rem;">Current Device Location</span>
+            ${addressLine}
+            <div style="font-size:0.74rem; color:#475569;"><strong>Coordinates:</strong> ${latLng[0].toFixed(5)}, ${latLng[1].toFixed(5)}</div>
+            <div style="font-size:0.74rem; color:#475569;"><strong>Reported accuracy:</strong> ${esc(accuracyText)}</div>
+            <div style="font-size:0.72rem; color:#64748b; margin-top:0.2rem;">Updated ${esc(timeLabel)}</div>
+        </div>
+    `).openPopup();
+}
+
 function initMapAutocomplete() {
     const input = document.getElementById('map-search-query');
     const dropdown = document.getElementById('map-search-suggestions');
     if (!input || !dropdown || !window.TripUI) return;
 
-    const runTypeahead = window.TripUI.debounce(async (query) => {
-        if (query.length < 2) {
-            dropdown.style.display = 'none';
+    let debounceTimer = null;
+    let searchSeq = 0;
+    let activeAbort = null;
+    let suggestions = [];
+    let highlightedIdx = -1;
+    const queryCache = new Map();
+
+    function closeDropdown() {
+        dropdown.style.display = 'none';
+        dropdown.innerHTML = '';
+        suggestions = [];
+        highlightedIdx = -1;
+    }
+
+    function setHighlight(idx) {
+        const rows = dropdown.querySelectorAll('.map-suggest-row');
+        rows.forEach((row, i) => {
+            const active = i === idx;
+            row.classList.toggle('is-highlighted', active);
+            if (active) row.scrollIntoView({ block: 'nearest' });
+        });
+        highlightedIdx = idx;
+    }
+
+    function selectPlace(place) {
+        if (!place) return;
+        input.value = place.formattedAddress || place.name;
+        closeDropdown();
+        focusPlaceOnMap(place);
+    }
+
+    function renderStatus(message, isError = false) {
+        suggestions = [];
+        highlightedIdx = -1;
+        dropdown.innerHTML = '';
+        const div = document.createElement('div');
+        div.className = `map-suggest-status${isError ? ' is-error' : ''}`;
+        div.textContent = message;
+        dropdown.appendChild(div);
+        dropdown.style.display = 'block';
+    }
+
+    function renderSuggestions(places, query) {
+        dropdown.innerHTML = '';
+        suggestions = places;
+        highlightedIdx = -1;
+
+        if (!places.length) {
+            renderStatus(`No destinations found for "${query}".`);
             return;
         }
-        try {
-            const res = await window.TripUI.apiFetch(`/api/geo/search?q=${encodeURIComponent(query)}&limit=7`);
-            const places = res.data?.places || [];
-            dropdown.innerHTML = '';
 
-            places.forEach((place) => {
-                const row = document.createElement('div');
-                row.className = 'map-suggest-row';
+        places.forEach((place, idx) => {
+            const row = document.createElement('div');
+            row.className = 'map-suggest-row';
+            row.setAttribute('role', 'option');
 
-                const strong = document.createElement('strong');
-                strong.style.display = 'block';
-                strong.textContent = place.name;
+            const left = document.createElement('div');
+            left.style.minWidth = '0';
 
-                const sub = document.createElement('span');
-                sub.style.cssText = 'font-size:0.76rem; color:var(--text-light);';
-                sub.textContent = place.formattedAddress;
+            const strong = document.createElement('strong');
+            strong.style.cssText = 'display:block; color:var(--tp-navy); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;';
+            strong.textContent = place.name;
 
-                row.appendChild(strong);
-                row.appendChild(sub);
-                row.addEventListener('click', () => {
-                    input.value = place.formattedAddress || place.name;
-                    dropdown.style.display = 'none';
-                    focusPlaceOnMap(place);
-                });
-                dropdown.appendChild(row);
-            });
+            const subParts = [place.city, place.region, place.country].filter(
+                (v, i, arr) => v && v.toLowerCase() !== (place.name || '').toLowerCase() && arr.indexOf(v) === i
+            );
+            const sub = document.createElement('span');
+            sub.style.cssText = 'display:block; font-size:0.75rem; color:var(--text-light); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;';
+            sub.textContent = subParts.length ? subParts.join(', ') : (place.formattedAddress || '');
 
-            dropdown.style.display = places.length ? 'block' : 'none';
-        } catch (err) {
-            console.warn('Map autocomplete failed:', err);
+            left.appendChild(strong);
+            left.appendChild(sub);
+
+            const tag = document.createElement('span');
+            tag.className = 'tp-badge tp-badge-draft';
+            tag.style.flexShrink = '0';
+            tag.textContent = (place.category || 'place').replace(/_/g, ' ');
+
+            row.appendChild(left);
+            row.appendChild(tag);
+
+            row.addEventListener('mouseenter', () => setHighlight(idx));
+            row.addEventListener('click', () => selectPlace(place));
+            dropdown.appendChild(row);
+        });
+
+        dropdown.style.display = 'block';
+    }
+
+    input.addEventListener('input', (e) => {
+        const query = e.target.value.trim();
+        clearTimeout(debounceTimer);
+        if (activeAbort) {
+            activeAbort.abort();
+            activeAbort = null;
         }
-    }, 280);
 
-    input.addEventListener('input', (e) => runTypeahead(e.target.value.trim()));
+        if (query.length < 2) {
+            closeDropdown();
+            return;
+        }
+
+        const key = query.toLowerCase();
+        if (queryCache.has(key)) {
+            renderSuggestions(queryCache.get(key), query);
+            return;
+        }
+
+        debounceTimer = setTimeout(async () => {
+            const seq = ++searchSeq;
+            activeAbort = new AbortController();
+            renderStatus('Searching destinations...');
+
+            try {
+                const res = await fetch(
+                    `/api/geo/search?q=${encodeURIComponent(query)}&autocomplete=true&limit=8`,
+                    { headers: { Accept: 'application/json' }, signal: activeAbort.signal }
+                );
+                if (seq !== searchSeq) return;
+                if (!res.ok) {
+                    renderStatus('Unable to search destinations right now.', true);
+                    return;
+                }
+                const payload = await res.json();
+                if (seq !== searchSeq) return;
+
+                const places = (payload.data?.places || []).filter((p) =>
+                    window.TripUI.isValidCoordinate(p.latitude, p.longitude)
+                );
+                queryCache.set(key, places);
+                renderSuggestions(places, query);
+            } catch (err) {
+                if (err.name === 'AbortError' || seq !== searchSeq) return;
+                renderStatus('Network error while searching destinations.', true);
+            } finally {
+                if (seq === searchSeq) activeAbort = null;
+            }
+        }, 180);
+    });
+
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' && suggestions.length > 0 && dropdown.style.display !== 'none') {
+            e.preventDefault();
+            setHighlight(highlightedIdx < suggestions.length - 1 ? highlightedIdx + 1 : 0);
+        } else if (e.key === 'ArrowUp' && suggestions.length > 0 && dropdown.style.display !== 'none') {
+            e.preventDefault();
+            setHighlight(highlightedIdx > 0 ? highlightedIdx - 1 : suggestions.length - 1);
+        } else if (e.key === 'Enter') {
+            if (dropdown.style.display !== 'none' && highlightedIdx >= 0 && suggestions[highlightedIdx]) {
+                e.preventDefault();
+                selectPlace(suggestions[highlightedIdx]);
+            }
+        } else if (e.key === 'Escape') {
+            closeDropdown();
+        }
+    });
+
     document.addEventListener('click', (e) => {
         if (e.target !== input && !dropdown.contains(e.target)) {
-            dropdown.style.display = 'none';
+            closeDropdown();
         }
     });
 }
@@ -140,38 +441,71 @@ async function handleMapSearchFocus(event) {
     const dropdown = document.getElementById('map-search-suggestions');
     if (dropdown) dropdown.style.display = 'none';
     const queryStr = document.getElementById('map-search-query')?.value.trim() || '';
-    if (queryStr.length < 2) return;
+    if (queryStr.length < 2) {
+        window.TripUI?.showToast('Enter at least 2 characters to search.', 'info');
+        return;
+    }
     await jumpToCity(queryStr);
 }
 
 async function jumpToCity(queryStr) {
     try {
         updateActiveCityBadge('Searching...');
-        const res = await window.TripUI.apiFetch(`/api/geo/search?q=${encodeURIComponent(queryStr)}&limit=5`);
-        const places = res.data?.places || [];
+        const res = await window.TripUI.apiFetch(
+            `/api/geo/search?q=${encodeURIComponent(queryStr)}&autocomplete=true&limit=5`
+        );
+        const places = (res.data?.places || []).filter((p) =>
+            window.TripUI.isValidCoordinate(p.latitude, p.longitude)
+        );
         if (places.length === 0) {
             window.TripUI?.showToast(`No geographic coordinates found for "${queryStr}".`, 'error');
             updateActiveCityBadge('Not Found');
+            setMapLocationStatus({
+                variant: 'warning',
+                title: 'No destination results',
+                detail: `Could not locate "${queryStr}". Try searching with a city and country name.`,
+            });
             return;
         }
         await focusPlaceOnMap(places[0]);
     } catch (err) {
         window.TripUI?.showToast(err.message || 'Geographic search failed.', 'error');
+        setMapLocationStatus({
+            variant: 'error',
+            title: 'Destination search failed',
+            detail: err.message || 'Please check your connection and try again.',
+        });
     }
 }
 
 async function focusPlaceOnMap(place) {
+    const latLng = window.TripUI?.toLeafletLatLng(place.latitude, place.longitude);
+    if (!latLng) {
+        window.TripUI?.showToast('Invalid coordinates returned for selected place.', 'error');
+        return;
+    }
+
+    CURRENT_SELECTED_ANCHOR = place;
     CURRENT_MAP_CENTER = {
-        latitude: place.latitude,
-        longitude: place.longitude,
+        latitude: latLng[0],
+        longitude: latLng[1],
         placeName: place.city || place.name,
         country: place.country || '',
         countryCode: place.countryCode || ''
     };
+
     if (LEAFLET_MAP_INSTANCE) {
-        LEAFLET_MAP_INSTANCE.setView([place.latitude, place.longitude], 13);
+        LEAFLET_MAP_INSTANCE.setView(latLng, 13);
     }
-    await discoverAtCenter(CURRENT_MAP_CENTER, place);
+
+    placeSelectedDestinationMarker(place);
+    setMapLocationStatus({
+        variant: 'success',
+        title: place.name,
+        detail: place.formattedAddress || `${latLng[0].toFixed(4)}, ${latLng[1].toFixed(4)}`,
+    });
+
+    await discoverAtCenter(CURRENT_MAP_CENTER, place, false);
 }
 
 function mapLayerToDiscoverCategory(layerKey) {
@@ -179,45 +513,122 @@ function mapLayerToDiscoverCategory(layerKey) {
     if (layerKey === 'lodging') return 'lodging';
     if (layerKey === 'dining') return 'food';
     if (layerKey === 'nature') return 'nature';
+    if (layerKey === 'shopping') return 'shopping';
+    if (layerKey === 'entertainment') return 'entertainment';
     return 'all';
 }
 
 async function discoverCurrentMapViewport() {
     if (!LEAFLET_MAP_INSTANCE) return;
     const center = LEAFLET_MAP_INSTANCE.getCenter();
+    if (!window.TripUI?.isValidCoordinate(center.lat, center.lng)) return;
+
+    CURRENT_SELECTED_ANCHOR = null;
     CURRENT_MAP_CENTER = {
         latitude: center.lat,
         longitude: center.lng,
-        placeName: `${center.lat.toFixed(2)}, ${center.lng.toFixed(2)}`,
+        placeName: `${center.lat.toFixed(3)}, ${center.lng.toFixed(3)}`,
         country: ''
     };
-    await discoverAtCenter(CURRENT_MAP_CENTER);
+    await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
 }
 
-async function discoverAtCenter(center, anchorPlace = null) {
+function handleMapRadiusChange(radiusVal) {
+    const parsed = Number(radiusVal);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 60) {
+        CURRENT_MAP_RADIUS_KM = parsed;
+        discoverAtCenter(CURRENT_MAP_CENTER, CURRENT_SELECTED_ANCHOR, false);
+    }
+}
+
+function handleMapSortChange(sortVal) {
+    CURRENT_MAP_SORT = sortVal === 'popularity' ? 'popularity' : 'distance';
+    discoverAtCenter(CURRENT_MAP_CENTER, CURRENT_SELECTED_ANCHOR, false);
+}
+
+function updateLoadMoreVisibility() {
+    const wrap = document.getElementById('map-load-more-wrap');
+    const btn = document.getElementById('map-load-more-btn');
+    if (!wrap || !btn) return;
+    wrap.style.display = CURRENT_MAP_HAS_MORE ? 'block' : 'none';
+    btn.disabled = false;
+    btn.textContent = 'Load More Nearby Places';
+}
+
+async function loadMoreMapPlaces() {
+    if (!CURRENT_MAP_HAS_MORE) return;
+    const btn = document.getElementById('map-load-more-btn');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Loading more places...';
+    }
+    await discoverAtCenter(CURRENT_MAP_CENTER, CURRENT_SELECTED_ANCHOR, true);
+}
+
+async function discoverAtCenter(center, anchorPlace = null, append = false) {
     const feed = document.getElementById('discovered-places-feed');
-    if (feed) feed.innerHTML = '<div class="tp-empty-state">Discovering nearby attractions &amp; places...</div>';
+    if (!append) {
+        CURRENT_MAP_OFFSET = 0;
+        CURRENT_MAP_PLACES = [];
+        if (feed) feed.innerHTML = '<div class="tp-empty-state">Discovering nearby attractions &amp; places...</div>';
+    }
     updateActiveCityBadge(center.placeName || 'Area Focus');
+
+    if (!window.TripUI?.isValidCoordinate(center.latitude, center.longitude)) {
+        if (feed) feed.innerHTML = '<div class="tp-empty-state">Invalid coordinates for area discovery.</div>';
+        return;
+    }
 
     try {
         const params = new URLSearchParams({
             lat: String(center.latitude),
             lng: String(center.longitude),
             category: mapLayerToDiscoverCategory(CURRENT_ACTIVE_FILTER_KEY),
-            limit: '18',
+            radiusKm: String(CURRENT_MAP_RADIUS_KM),
+            sort: CURRENT_MAP_SORT,
+            offset: String(CURRENT_MAP_OFFSET),
+            limit: String(MAP_PAGE_LIMIT),
         });
         if (center.placeName) params.set('placeName', center.placeName);
         if (center.countryCode) params.set('countryCode', center.countryCode);
 
         const res = await window.TripUI.apiFetch(`/api/geo/discover?${params.toString()}`);
-        const places = res.data?.places || [];
-        const combined = anchorPlace
-            ? [anchorPlace, ...places.filter((p) => p.placeId !== anchorPlace.placeId)]
-            : places;
+        const incoming = (res.data?.places || []).filter((p) =>
+            window.TripUI.isValidCoordinate(p.latitude, p.longitude)
+        );
+        CURRENT_MAP_HAS_MORE = Boolean(res.data?.hasMore);
+        CURRENT_MAP_OFFSET += incoming.length;
 
-        renderMapMarkersAndFeed(combined, false);
+        const existingIds = new Set(CURRENT_MAP_PLACES.map((p) => p.placeId || `${p.name}:${p.latitude}:${p.longitude}`));
+        const dedupedIncoming = incoming.filter((p) => {
+            if (anchorPlace && p.placeId && p.placeId === anchorPlace.placeId) return false;
+            const key = p.placeId || `${p.name}:${p.latitude}:${p.longitude}`;
+            if (existingIds.has(key)) return false;
+            existingIds.add(key);
+            return true;
+        });
+
+        // Compute distance from current center if provider omitted it
+        const normalizedIncoming = dedupedIncoming.map((p) => ({
+            ...p,
+            distanceKm:
+                typeof p.distanceKm === 'number' && Number.isFinite(p.distanceKm)
+                    ? p.distanceKm
+                    : window.TripUI.calculateDistanceKm(center.latitude, center.longitude, p.latitude, p.longitude),
+        }));
+
+        CURRENT_MAP_PLACES = append
+            ? [...CURRENT_MAP_PLACES, ...normalizedIncoming]
+            : normalizedIncoming;
+
+        renderMapMarkersAndFeed(CURRENT_MAP_PLACES, false, !append);
+        updateLoadMoreVisibility();
     } catch (err) {
-        if (feed) feed.innerHTML = '<div class="tp-empty-state">Unable to discover places in this viewport.</div>';
+        CURRENT_MAP_HAS_MORE = false;
+        updateLoadMoreVisibility();
+        if (!append && feed) {
+            feed.innerHTML = '<div class="tp-empty-state">Nearby places are currently unavailable. Please try again or adjust the search radius.</div>';
+        }
         window.TripUI?.showToast(err.message || 'Discovery request failed.', 'error');
     }
 }
@@ -231,16 +642,20 @@ async function toggleMapLayerFilter(chosenTypeKey) {
         lodging: 'layer-lodging',
         dining: 'layer-dining',
         nature: 'layer-nature',
+        shopping: 'layer-shopping',
+        entertainment: 'layer-entertainment',
         saved: 'layer-saved',
     };
     const activeBtn = document.getElementById(mapIds[chosenTypeKey]);
     if (activeBtn) activeBtn.classList.add('active');
-    await discoverAtCenter(CURRENT_MAP_CENTER);
+    await discoverAtCenter(CURRENT_MAP_CENTER, CURRENT_SELECTED_ANCHOR, false);
 }
 
 async function loadSavedPlacesOnMap() {
     document.querySelectorAll('.filter-grid .filter-btn').forEach((btn) => btn.classList.remove('active'));
     document.getElementById('layer-saved')?.classList.add('active');
+    CURRENT_MAP_HAS_MORE = false;
+    updateLoadMoreVisibility();
 
     try {
         const saved = await window.TripUI.fetchSavedPlaces();
@@ -248,18 +663,20 @@ async function loadSavedPlacesOnMap() {
             window.TripUI.showToast('You have no saved places yet. Save destinations in Explorer!', 'info');
             return;
         }
-        const normalized = saved.map((s) => ({
-            placeId: s.id,
-            name: s.placeName,
-            formattedAddress: s.location,
-            country: s.country,
-            latitude: s.latitude,
-            longitude: s.longitude,
-            category: s.category,
-            description: `${s.location}, ${s.country}`,
-        }));
+        const normalized = saved
+            .filter((s) => window.TripUI.isValidCoordinate(s.latitude, s.longitude))
+            .map((s) => ({
+                placeId: s.id,
+                name: s.placeName,
+                formattedAddress: s.location,
+                country: s.country,
+                latitude: s.latitude,
+                longitude: s.longitude,
+                category: s.category,
+                description: `${s.location}, ${s.country}`,
+            }));
         updateActiveCityBadge(`Saved (${normalized.length})`);
-        renderMapMarkersAndFeed(normalized, false);
+        renderMapMarkersAndFeed(normalized, false, true);
     } catch (err) {
         if (err.status === 401) {
             window.TripUI.showToast('Sign in to view your saved PostgreSQL bookmarks.', 'info');
@@ -271,12 +688,14 @@ async function loadSavedPlacesOnMap() {
 
 function loadTripBasketRoute() {
     const stops = window.TripUI ? window.TripUI.getTripBasket() : [];
+    CURRENT_MAP_HAS_MORE = false;
+    updateLoadMoreVisibility();
     if (stops.length === 0) {
         window.TripUI?.showToast('No multi-destination stops staged yet. Add stops in Destinations or AI Planner!', 'info');
         return;
     }
     updateActiveCityBadge(`Trip Route (${stops.length})`);
-    renderMapMarkersAndFeed(stops, true);
+    renderMapMarkersAndFeed(stops, true, true);
 }
 
 async function loadSavedTripOnMap(tripId) {
@@ -288,7 +707,7 @@ async function loadSavedTripOnMap(tripId) {
         const routePoints = [];
         for (const day of trip.tripDays || []) {
             const dGeo = window.TripUI.parseGeoNotes(day.description);
-            if (dGeo.latitude !== null && dGeo.longitude !== null) {
+            if (dGeo.latitude !== null && dGeo.longitude !== null && window.TripUI.isValidCoordinate(dGeo.latitude, dGeo.longitude)) {
                 routePoints.push({
                     placeId: day.id,
                     name: `Day ${day.dayNumber}: ${day.title}`,
@@ -302,7 +721,7 @@ async function loadSavedTripOnMap(tripId) {
             }
             for (const act of day.activities || []) {
                 const aGeo = window.TripUI.parseGeoNotes(act.description);
-                if (aGeo.latitude !== null && aGeo.longitude !== null) {
+                if (aGeo.latitude !== null && aGeo.longitude !== null && window.TripUI.isValidCoordinate(aGeo.latitude, aGeo.longitude)) {
                     routePoints.push({
                         placeId: act.id,
                         name: act.activityName,
@@ -319,9 +738,8 @@ async function loadSavedTripOnMap(tripId) {
 
         if (routePoints.length > 0) {
             updateActiveCityBadge(`${trip.tripName} (${routePoints.length})`);
-            renderMapMarkersAndFeed(routePoints, true);
+            renderMapMarkersAndFeed(routePoints, true, true);
         } else {
-            // Fall back to live geocoding the trip destination
             await jumpToCity(`${trip.destination}, ${trip.country}`);
         }
     } catch (err) {
@@ -329,13 +747,13 @@ async function loadSavedTripOnMap(tripId) {
     }
 }
 
-function renderMapMarkersAndFeed(places, connectAsRoute = false) {
+function renderMapMarkersAndFeed(places, connectAsRoute = false, shouldFitBounds = true) {
     clearMapLayers();
     const feed = document.getElementById('discovered-places-feed');
     if (feed) feed.innerHTML = '';
 
     if (!places || places.length === 0) {
-        if (feed) feed.innerHTML = '<div class="tp-empty-state">No places matched this filter.</div>';
+        if (feed) feed.innerHTML = '<div class="tp-empty-state">No nearby places matched this filter and radius. Try expanding the search radius.</div>';
         return;
     }
 
@@ -343,10 +761,10 @@ function renderMapMarkersAndFeed(places, connectAsRoute = false) {
     const coordsList = [];
 
     places.forEach((place, idx) => {
-        if (!Number.isFinite(Number(place.latitude)) || !Number.isFinite(Number(place.longitude))) return;
-        const lat = Number(place.latitude);
-        const lng = Number(place.longitude);
-        coordsList.push([lat, lng]);
+        const latLng = window.TripUI?.toLeafletLatLng(place.latitude, place.longitude);
+        if (!latLng) return;
+        const [lat, lng] = latLng;
+        coordsList.push(latLng);
 
         let markerPinInstance;
         if (connectAsRoute) {
@@ -356,22 +774,29 @@ function renderMapMarkersAndFeed(places, connectAsRoute = false) {
                 iconSize: [28, 28],
                 iconAnchor: [14, 14],
             });
-            markerPinInstance = L.marker([lat, lng], { icon: numberedIcon }).addTo(LEAFLET_MAP_INSTANCE);
+            markerPinInstance = L.marker(latLng, { icon: numberedIcon }).addTo(LEAFLET_MAP_INSTANCE);
         } else {
-            markerPinInstance = L.marker([lat, lng]).addTo(LEAFLET_MAP_INSTANCE);
+            markerPinInstance = L.marker(latLng).addTo(LEAFLET_MAP_INSTANCE);
         }
 
         const popupThumb = place.imageUrl
-            ? `<img src="${esc(place.imageUrl)}" alt="${esc(place.name)}" style="width:100%; height:110px; object-fit:cover; border-radius:8px; margin-bottom:0.45rem;">`
+            ? `<img src="${esc(place.imageUrl)}" alt="${esc(place.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" style="width:100%; height:110px; object-fit:cover; border-radius:8px; margin-bottom:0.45rem;">`
             : '';
 
+        const distanceText =
+            typeof place.distanceKm === 'number' && Number.isFinite(place.distanceKm)
+                ? ` · ${place.distanceKm.toFixed(1)} km away`
+                : '';
+
         const popupContainer = document.createElement('div');
-        popupContainer.style.cssText = 'font-family:inherit; min-width:210px; max-width:250px;';
+        popupContainer.style.cssText = 'font-family:inherit; min-width:210px; max-width:260px;';
         popupContainer.innerHTML = `
             ${popupThumb}
             <h4 style="margin:0 0 0.25rem 0; color:#0b2545; font-size:0.95rem;">${esc(place.name)}</h4>
-            <p style="margin:0 0 0.35rem 0; font-size:0.78rem; color:#475569; line-height:1.35;">${esc(place.description || place.formattedAddress || '')}</p>
-            <div style="font-size:0.72rem; color:#64748b; margin-bottom:0.5rem;">${lat.toFixed(4)}, ${lng.toFixed(4)} · <strong>${esc(place.category || 'place')}</strong></div>
+            ${place.formattedAddress || place.description ? `<p style="margin:0 0 0.35rem 0; font-size:0.78rem; color:#475569; line-height:1.35;">${esc(place.formattedAddress || place.description)}</p>` : ''}
+            <div style="font-size:0.72rem; color:#64748b; margin-bottom:0.5rem;">
+                ${lat.toFixed(4)}, ${lng.toFixed(4)} · <strong>${esc(place.category || 'place')}</strong>${esc(distanceText)}
+            </div>
         `;
 
         const actionBar = document.createElement('div');
@@ -411,19 +836,24 @@ function renderMapMarkersAndFeed(places, connectAsRoute = false) {
 
             const tag = document.createElement('span');
             tag.className = 'tp-badge tp-badge-draft';
-            tag.textContent = place.category || 'place';
+            tag.textContent =
+                typeof place.distanceKm === 'number' && Number.isFinite(place.distanceKm)
+                    ? `${place.distanceKm.toFixed(1)} km`
+                    : (place.category || 'place');
 
             top.appendChild(h3);
             top.appendChild(tag);
 
             const p = document.createElement('p');
             p.style.cssText = 'font-size:0.78rem; color:var(--text-light); line-height:1.35;';
-            p.textContent = place.formattedAddress || place.description || `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+            p.textContent = place.formattedAddress || place.description || `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
 
             card.appendChild(top);
             card.appendChild(p);
             card.addEventListener('click', () => {
-                LEAFLET_MAP_INSTANCE.setView([lat, lng], 15);
+                feed.querySelectorAll('.place-item-card.is-selected').forEach((c) => c.classList.remove('is-selected'));
+                card.classList.add('is-selected');
+                LEAFLET_MAP_INSTANCE.setView(latLng, 15);
                 markerPinInstance.openPopup();
             });
             feed.appendChild(card);
@@ -439,42 +869,151 @@ function renderMapMarkersAndFeed(places, connectAsRoute = false) {
         }).addTo(LEAFLET_MAP_INSTANCE);
     }
 
-    fitMapToAllMarkers();
+    if (shouldFitBounds) {
+        fitMapToAllMarkers();
+    }
 }
 
 function fitMapToAllMarkers() {
-    if (!LEAFLET_MAP_INSTANCE || ACTIVE_MAP_MARKERS_ARRAY.length === 0) return;
-    if (ACTIVE_MAP_MARKERS_ARRAY.length === 1) {
-        const ll = ACTIVE_MAP_MARKERS_ARRAY[0].getLatLng();
+    if (!LEAFLET_MAP_INSTANCE) return;
+    const allMarkers = [
+        ...ACTIVE_MAP_MARKERS_ARRAY,
+        ...(SELECTED_DESTINATION_MARKER ? [SELECTED_DESTINATION_MARKER] : []),
+        ...(GPS_LOCATION_MARKER ? [GPS_LOCATION_MARKER] : []),
+    ];
+    if (allMarkers.length === 0) return;
+    if (allMarkers.length === 1) {
+        const ll = allMarkers[0].getLatLng();
         LEAFLET_MAP_INSTANCE.setView([ll.lat, ll.lng], 14);
         return;
     }
-    const group = L.featureGroup(ACTIVE_MAP_MARKERS_ARRAY);
+    const group = L.featureGroup(allMarkers);
     LEAFLET_MAP_INSTANCE.fitBounds(group.getBounds(), { padding: [45, 45], maxZoom: 14 });
 }
 
-function geolocateClientDevice() {
-    if (!navigator.geolocation) {
-        if (window.TripUI) window.TripUI.showToast('Geolocation is not supported in this browser.', 'error');
+/**
+ * Explicit user-triggered browser geolocation + server-side reverse geocoding.
+ * Never requests permission automatically on page load and never silently substitutes IP location.
+ */
+async function geolocateClientDevice() {
+    if (MAP_GEOLOCATION_PENDING) return;
+    if (!window.TripUI || typeof window.TripUI.requestBrowserLocation !== 'function') {
+        window.TripUI?.showToast('Location services are unavailable in this browser.', 'error');
         return;
     }
 
-    navigator.geolocation.getCurrentPosition(
-        async (position) => {
-            const userLat = position.coords.latitude;
-            const userLng = position.coords.longitude;
-            CURRENT_MAP_CENTER = {
-                latitude: userLat,
-                longitude: userLng,
-                placeName: 'Your Location',
-                country: ''
-            };
-            LEAFLET_MAP_INSTANCE.setView([userLat, userLng], 14);
-            await discoverAtCenter(CURRENT_MAP_CENTER);
-            if (window.TripUI) window.TripUI.showToast('Map centered on your device location.', 'success');
-        },
-        () => {
-            if (window.TripUI) window.TripUI.showToast('Unable to access device location permission.', 'error');
+    const btn = document.getElementById('btn-map-geolocate');
+    const btnLabel = document.getElementById('btn-map-geolocate-label');
+    MAP_GEOLOCATION_PENDING = true;
+    if (btn) btn.disabled = true;
+    if (btnLabel) btnLabel.textContent = 'Detecting...';
+
+    setMapLocationStatus({
+        variant: 'loading',
+        title: 'Detecting your location...',
+        detail: 'Waiting for browser location permission and device reading.',
+    });
+
+    try {
+        const reading = await window.TripUI.requestBrowserLocation({
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 0,
+        });
+
+        const latLng = window.TripUI.toLeafletLatLng(reading.latitude, reading.longitude);
+        if (!latLng) {
+            throw new Error('Unable to determine your location. Invalid coordinates received.');
         }
-    );
+
+        // Choose zoom appropriate to reported accuracy so we never imply false precision
+        const targetZoom =
+            reading.accuracy !== null && reading.accuracy <= 150
+                ? 15
+                : reading.accuracy !== null && reading.accuracy <= 1000
+                  ? 13
+                  : 11;
+
+        LEAFLET_MAP_INSTANCE?.setView(latLng, targetZoom);
+
+        // Server-side reverse geocoding (keeps provider credentials private)
+        let resolvedAddress = null;
+        let reverseErrorMsg = null;
+        try {
+            const reverseData = await window.TripUI.reverseGeocodeCoordinates(
+                reading.latitude,
+                reading.longitude
+            );
+            resolvedAddress = reverseData?.address || null;
+        } catch (revErr) {
+            reverseErrorMsg = revErr.message || 'Reverse geocoding unavailable.';
+        }
+
+        placeGpsLocationMarker(reading, resolvedAddress);
+
+        const displayCity =
+            resolvedAddress?.city ||
+            resolvedAddress?.suburb ||
+            resolvedAddress?.state ||
+            'Your Location';
+
+        CURRENT_SELECTED_ANCHOR = null;
+        CURRENT_MAP_CENTER = {
+            latitude: reading.latitude,
+            longitude: reading.longitude,
+            placeName: displayCity,
+            country: resolvedAddress?.country || '',
+            countryCode: resolvedAddress?.countryCode || '',
+        };
+
+        const addressSummary = resolvedAddress?.formattedAddress
+            ? resolvedAddress.formattedAddress
+            : `${reading.latitude.toFixed(5)}, ${reading.longitude.toFixed(5)}`;
+
+        const detailText = reverseErrorMsg
+            ? `${addressSummary} (Address lookup unavailable: ${reverseErrorMsg})`
+            : addressSummary;
+
+        setMapLocationStatus({
+            variant: reading.accuracyInfo.isPoor ? 'warning' : 'success',
+            title: 'Location found.',
+            detail: detailText,
+            accuracyLabel: reading.accuracyInfo.label,
+            warning: reading.accuracyInfo.warning,
+            showManualFallback: reading.accuracyInfo.isPoor,
+        });
+
+        window.TripUI.showToast(
+            `Location found (${reading.accuracyInfo.label}).`,
+            reading.accuracyInfo.isPoor ? 'info' : 'success'
+        );
+
+        await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
+    } catch (err) {
+        const msg =
+            err?.message ||
+            'Unable to determine your location. Please enable location services or search manually.';
+
+        let heading = 'Unable to determine your location.';
+        if (err?.geoCode === 'PERMISSION_DENIED') {
+            heading = 'Location permission denied.';
+        } else if (err?.geoCode === 'TIMEOUT') {
+            heading = 'Location request timed out.';
+        } else if (err?.geoCode === 'UNSUPPORTED') {
+            heading = 'Browser geolocation unavailable.';
+        }
+
+        setMapLocationStatus({
+            variant: 'error',
+            title: heading,
+            detail: 'Please enable location services or search manually.',
+            showManualFallback: true,
+        });
+
+        window.TripUI.showToast(msg, 'error');
+    } finally {
+        MAP_GEOLOCATION_PENDING = false;
+        if (btn) btn.disabled = false;
+        if (btnLabel) btnLabel.textContent = 'My Location';
+    }
 }

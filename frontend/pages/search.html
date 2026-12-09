@@ -10,10 +10,10 @@
         /* Destinations Hero Section & Animated Travel Background Slideshow */
         .dest-hero {
             position: relative;
-            margin-top: var(--nav-height);
-            min-height: clamp(380px, 48vh, 460px);
-            padding: 3.5rem 0 4.25rem;
-            background-color: #0b2545;
+            margin-top: 0;
+            min-height: clamp(360px, 46vh, 450px);
+            padding: 3.25rem 0 4rem;
+            background-color: var(--tp-navy);
             color: var(--white);
             text-align: center;
             overflow-x: clip;
@@ -1168,7 +1168,7 @@
             overflow: hidden;
             box-shadow: var(--shadow-md);
             position: sticky;
-            top: calc(var(--nav-height) + 16px);
+            top: 1.25rem;
         }
 
         .discovery-layout.split-map-mode .discovery-map-panel {
@@ -1760,21 +1760,16 @@
 </head>
 <body>
 
-    <nav class="navbar">
-        <a href="index.html" class="logo">
-            <span class="logo-mark" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
-            </span>
-            Trip<span>Planner</span>
+    <nav class="navbar" aria-label="Main navigation">
+        <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
+            <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
         </a>
         <ul class="nav-links">
             <li><a href="index.html">Home</a></li>
             <li><a href="search.html" class="active">Destinations</a></li>
-            <li><a href="planner.html">AI Planner</a></li>
             <li><a href="budget.html">Budget</a></li>
             <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
             <li><a href="map.html">Map</a></li>
-            <li><a href="chatbot.html">AI Chatbot</a></li>
             <li><a href="profile.html">Profile</a></li>
         </ul>
         <div class="nav-auth">
@@ -1856,6 +1851,11 @@
                 </div>
 
                 <div class="dest-filter-topbar-actions">
+                    <!-- Explicit Current Location Button (only requests permission on click) -->
+                    <button type="button" id="btn-dest-use-location" class="dest-top-action-btn" onclick="useCurrentLocationInExplorer()" title="Detect your current location using browser geolocation">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+                        <span id="btn-dest-use-location-label">Use My Location</span>
+                    </button>
                     <!-- Browse All 250 Countries -->
                     <button type="button" id="btn-toggle-country-drawer" class="dest-top-action-btn" onclick="toggleAllCountriesDrawer()">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
@@ -2078,6 +2078,9 @@
                 </div>
                 <div class="country-directory-grid" id="country-directory-grid"></div>
             </div>
+
+            <!-- Geolocation & Address Feedback Banner (visible only after user clicks Use My Location) -->
+            <div id="dest-location-status" class="tp-banner" role="status" aria-live="polite" style="margin-top:0.65rem; margin-bottom:0;"></div>
 
             <!-- Status & Results Summary Bar -->
             <div class="dest-filter-statusbar">

@@ -9,10 +9,12 @@ let plannerUser = null;
 let userTripsCache = [];
 let activeTrip = null;
 let activeDays = [];
+let pendingSelectedHotel = null;
 let isTripSubmitting = false;
 let isDaySubmitting = false;
 let isActivitySubmitting = false;
 let isReorderingDays = false;
+let isAddingSelectedHotel = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
     await initializePlannerWorkspace();
@@ -33,11 +35,15 @@ async function initializePlannerWorkspace() {
     const daysQuery = parseInt(urlParams.get('days') || '', 10);
     const travellersQuery = parseInt(urlParams.get('travellers') || '', 10);
 
+    pendingSelectedHotel = parseSelectedHotelFromUrl(urlParams);
+
     const basketStops = window.TripUI ? window.TripUI.getTripBasket() : [];
     if (modeQuery === 'basket' && basketStops.length > 0) {
         applyStopsToTripForm(basketStops);
     } else if (destQuery) {
-        prefillDestinationFields(decodeURIComponent(destQuery));
+        prefillDestinationFields(destQuery);
+    } else if (pendingSelectedHotel?.address) {
+        prefillDestinationFields(pendingSelectedHotel.address);
     }
 
     if (Number.isFinite(daysQuery) && daysQuery >= 1 && daysQuery <= 30) {
@@ -52,8 +58,14 @@ async function initializePlannerWorkspace() {
     renderPlannerMultiStops();
 
     const authBanner = document.getElementById('planner-auth-banner');
+    const authLoginLink = document.getElementById('planner-auth-login-link');
+    if (authLoginLink && window.location.search) {
+        authLoginLink.href = `login.html?redirect=${encodeURIComponent(`planner.html${window.location.search}`)}`;
+    }
+
     if (!plannerUser) {
         if (authBanner) authBanner.style.display = 'block';
+        renderSelectedHotelPanel();
         return;
     }
 
@@ -66,6 +78,7 @@ async function initializePlannerWorkspace() {
 
     const preferNewTrip = modeQuery === 'basket' && basketStops.length > 0;
     await refreshTripsList(tripIdQuery || null, preferNewTrip);
+    renderSelectedHotelPanel();
 }
 
 function prefillDestinationFields(rawDest) {
@@ -87,6 +100,35 @@ function prefillDestinationFields(rawDest) {
     }
 }
 
+function getInterestStorageKey(tripId) {
+    return `tp_trip_interests_v1_${tripId || 'draft'}`;
+}
+
+function saveInterestsForTrip(tripId) {
+    try {
+        localStorage.setItem(getInterestStorageKey(tripId), JSON.stringify(Array.from(SELECTED_INTERESTS_SET)));
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+function restoreInterestsForTrip(tripId) {
+    SELECTED_INTERESTS_SET.clear();
+    let stored = [];
+    try {
+        const raw = localStorage.getItem(getInterestStorageKey(tripId));
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) stored = parsed;
+    } catch {
+        stored = [];
+    }
+    stored.forEach((item) => SELECTED_INTERESTS_SET.add(String(item)));
+    document.querySelectorAll('.interest-chip').forEach((chip) => {
+        const label = chip.textContent.trim();
+        chip.classList.toggle('selected', SELECTED_INTERESTS_SET.has(label));
+    });
+}
+
 function toggleInterest(element) {
     if (!element) return;
     const interestText = element.textContent.trim();
@@ -96,6 +138,10 @@ function toggleInterest(element) {
     } else {
         element.classList.add('selected');
         SELECTED_INTERESTS_SET.add(interestText);
+    }
+    saveInterestsForTrip(activeTrip?.id || 'draft');
+    if (activeTrip) {
+        renderActiveTripHeader(activeTrip);
     }
 }
 
@@ -121,10 +167,11 @@ async function refreshTripsList(preferredTripId = null, preferNewTrip = false) {
         });
 
         const hasDestParam = Boolean(new URLSearchParams(window.location.search).get('dest'));
+        const forceNewFromDest = hasDestParam && !pendingSelectedHotel;
         const targetId =
             preferredTripId && userTripsCache.some((t) => t.id === preferredTripId)
                 ? preferredTripId
-                : preferNewTrip || hasDestParam
+                : preferNewTrip || forceNewFromDest
                     ? ''
                     : activeTrip && userTripsCache.some((t) => t.id === activeTrip.id)
                         ? activeTrip.id
@@ -192,6 +239,7 @@ function startNewTripMode(preservePrefill = false) {
 
     document.getElementById('active-trip-workspace').style.display = 'none';
     document.getElementById('canvas-placeholder').style.display = 'block';
+    renderSelectedHotelPanel();
 }
 
 async function loadTripDetails(tripId) {
@@ -222,6 +270,7 @@ async function loadTripDetails(tripId) {
         renderActiveTripHeader(activeTrip);
         renderTripRouteCard();
         renderDaysList(activeDays);
+        renderSelectedHotelPanel();
     } catch (err) {
         if (err.status === 401) {
             window.location.href = `login.html?redirect=${encodeURIComponent('planner.html?tripId=' + tripId)}`;
@@ -256,6 +305,7 @@ function populateTripForm(trip) {
 
     const actCurrLabel = document.getElementById('act-currency-label');
     if (actCurrLabel) actCurrLabel.textContent = trip.currency || 'USD';
+    restoreInterestsForTrip(trip.id);
 }
 
 async function generateItinerary(event) {
@@ -420,9 +470,9 @@ function renderActiveTripHeader(trip) {
     const hero = document.createElement('div');
     hero.className = 'trip-hero-banner';
     const photoUrl = window.TripUI ? window.TripUI.getDestinationPhoto(trip.destination) : '';
-    if (photoUrl) {
-        hero.style.backgroundImage = `url('${photoUrl}')`;
-    }
+    hero.style.backgroundImage = photoUrl
+        ? `url('${photoUrl}'), linear-gradient(135deg, #102A43 0%, #183B56 100%)`
+        : 'linear-gradient(135deg, #102A43 0%, #183B56 100%)';
 
     const scrim = document.createElement('div');
     scrim.className = 'trip-hero-scrim';
@@ -448,9 +498,21 @@ function renderActiveTripHeader(trip) {
     left.appendChild(titleRow);
 
     const locLine = document.createElement('div');
-    locLine.style.cssText = 'font-size:0.92rem; color:#e2e8f0; display:flex; align-items:center; gap:0.4rem;';
+    locLine.style.cssText = 'font-size:0.92rem; color:#e2e8f0; display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;';
     locLine.textContent = `${trip.destination}, ${trip.country} · ${trip.travelType} · ${trip.budgetTier} tier`;
     left.appendChild(locLine);
+
+    if (SELECTED_INTERESTS_SET.size > 0) {
+        const pillsWrap = document.createElement('div');
+        pillsWrap.style.cssText = 'display:flex; flex-wrap:wrap; gap:0.35rem; margin-top:0.55rem;';
+        SELECTED_INTERESTS_SET.forEach((interest) => {
+            const chip = document.createElement('span');
+            chip.style.cssText = 'font-size:0.75rem; font-weight:600; background:rgba(255,255,255,0.16); border:1px solid rgba(255,255,255,0.24); color:#ffffff; padding:0.18rem 0.55rem; border-radius:999px;';
+            chip.textContent = interest;
+            pillsWrap.appendChild(chip);
+        });
+        left.appendChild(pillsWrap);
+    }
 
     const right = document.createElement('div');
     right.style.cssText = 'display:flex; gap:0.55rem; flex-wrap:wrap;';
@@ -896,6 +958,7 @@ async function handleMoveDay(index, delta) {
         );
         activeDays = res.data?.days || activeDays;
         renderDaysList(activeDays);
+        renderSelectedHotelPanel();
         window.TripUI.showBanner('planner-feedback-banner', 'Days reordered successfully.', 'success');
     } catch (err) {
         window.TripUI.showBanner('planner-feedback-banner', err.message || 'Failed to reorder days.', 'error');
@@ -1382,4 +1445,318 @@ async function addStagedStopsAsDays(stops) {
     } catch (err) {
         window.TripUI.showBanner('planner-feedback-banner', err.message || 'Failed to add destination stops.', 'error');
     }
+}
+
+// -----------------------------------------------------------------------------
+// Selected Accommodation Handoff (from Hotels Discovery -> AI Planner)
+// -----------------------------------------------------------------------------
+
+function isSafePlannerExternalUrl(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    try {
+        const parsed = new URL(raw.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+function parseSelectedHotelFromUrl(urlParams) {
+    if (!urlParams) return null;
+    const rawName = (urlParams.get('hotelName') || '').trim();
+    if (!rawName) return null;
+
+    const rawLat = urlParams.get('hotelLat');
+    const rawLng = urlParams.get('hotelLng');
+    const parsedLat = rawLat !== null && rawLat !== '' ? Number(rawLat) : NaN;
+    const parsedLng = rawLng !== null && rawLng !== '' ? Number(rawLng) : NaN;
+    const coordsValid = window.TripUI?.isValidCoordinate
+        ? window.TripUI.isValidCoordinate(parsedLat, parsedLng)
+        : Number.isFinite(parsedLat) &&
+          Number.isFinite(parsedLng) &&
+          parsedLat >= -90 &&
+          parsedLat <= 90 &&
+          parsedLng >= -180 &&
+          parsedLng <= 180 &&
+          !(parsedLat === 0 && parsedLng === 0);
+
+    const rawWebsite = (urlParams.get('hotelWebsite') || '').trim();
+    const safeWebsite = isSafePlannerExternalUrl(rawWebsite) ? rawWebsite : null;
+
+    return {
+        name: rawName.slice(0, 150),
+        latitude: coordsValid ? parsedLat : null,
+        longitude: coordsValid ? parsedLng : null,
+        address: (urlParams.get('hotelAddress') || '').trim().slice(0, 255) || null,
+        category: (urlParams.get('hotelCategory') || 'Hotel').trim().slice(0, 60) || 'Hotel',
+        website: safeWebsite,
+        osmId: (urlParams.get('hotelOsmId') || '').trim().slice(0, 80) || null,
+        dest: (urlParams.get('dest') || '').trim().slice(0, 150) || null,
+    };
+}
+
+function buildSelectedHotelNotes(hotel) {
+    const parts = [];
+    if (hotel.category) parts.push(`Category: ${hotel.category}`);
+    if (hotel.osmId) parts.push(`OSM: ${hotel.osmId}`);
+    if (hotel.website) parts.push(`Website: ${hotel.website}`);
+    return parts.join(' · ');
+}
+
+function clearSelectedHotel() {
+    pendingSelectedHotel = null;
+    const panel = document.getElementById('selected-hotel-panel');
+    if (panel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+    }
+}
+
+function renderSelectedHotelPanel() {
+    const panel = document.getElementById('selected-hotel-panel');
+    if (!panel) return;
+
+    if (!pendingSelectedHotel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+        return;
+    }
+
+    const hotel = pendingSelectedHotel;
+    panel.style.display = 'block';
+    panel.innerHTML = '';
+
+    // Header row
+    const header = document.createElement('div');
+    header.className = 'selected-hotel-header';
+
+    const titleBlock = document.createElement('div');
+    const eyebrow = document.createElement('span');
+    eyebrow.className = 'tp-eyebrow tp-eyebrow-blue';
+    eyebrow.textContent = 'Selected Accommodation';
+    titleBlock.appendChild(eyebrow);
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'selected-hotel-title-row';
+
+    const heading = document.createElement('h2');
+    heading.style.cssText = 'font-size:1.2rem; color:var(--tp-navy); margin:0;';
+    heading.textContent = hotel.name;
+    titleRow.appendChild(heading);
+
+    const catBadge = document.createElement('span');
+    catBadge.className = 'tp-badge tp-badge-active';
+    catBadge.textContent = hotel.category;
+    titleRow.appendChild(catBadge);
+
+    titleBlock.appendChild(titleRow);
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.className = 'tp-btn-sm';
+    dismissBtn.textContent = 'Dismiss';
+    dismissBtn.addEventListener('click', clearSelectedHotel);
+
+    header.appendChild(titleBlock);
+    header.appendChild(dismissBtn);
+    panel.appendChild(header);
+
+    // Metadata row
+    const meta = document.createElement('div');
+    meta.className = 'selected-hotel-meta';
+
+    const locationText = hotel.address || hotel.dest;
+    if (locationText) {
+        const locSpan = document.createElement('span');
+        locSpan.textContent = `Location: ${locationText}`;
+        meta.appendChild(locSpan);
+    }
+
+    if (hotel.website) {
+        const siteLink = document.createElement('a');
+        siteLink.href = hotel.website;
+        siteLink.target = '_blank';
+        siteLink.rel = 'noopener noreferrer';
+        siteLink.style.cssText = 'color:var(--primary); font-weight:700; text-decoration:underline;';
+        siteLink.textContent = 'Visit Official Website ↗';
+        meta.appendChild(siteLink);
+    }
+
+    if (hotel.latitude !== null && hotel.longitude !== null) {
+        const coordSpan = document.createElement('span');
+        coordSpan.className = 'selected-hotel-secondary';
+        coordSpan.textContent = `Lat ${hotel.latitude.toFixed(4)}, Lng ${hotel.longitude.toFixed(4)}`;
+        meta.appendChild(coordSpan);
+    }
+
+    if (hotel.osmId) {
+        const osmSpan = document.createElement('span');
+        osmSpan.className = 'selected-hotel-secondary';
+        osmSpan.textContent = `OpenStreetMap ID: ${hotel.osmId}`;
+        meta.appendChild(osmSpan);
+    }
+
+    panel.appendChild(meta);
+
+    // Controls / user guidance row (never silently creates a trip or activity)
+    const controls = document.createElement('div');
+    controls.className = 'selected-hotel-controls';
+
+    if (!plannerUser) {
+        const note = document.createElement('p');
+        note.className = 'selected-hotel-status-note';
+        note.textContent = 'Sign in to add this accommodation to an existing trip or create a new itinerary.';
+        controls.appendChild(note);
+
+        const loginBtn = document.createElement('a');
+        loginBtn.href = `login.html?redirect=${encodeURIComponent(`planner.html${window.location.search}`)}`;
+        loginBtn.className = 'tp-btn-sm tp-btn-primary';
+        loginBtn.textContent = 'Sign In to Add Hotel →';
+        controls.appendChild(loginBtn);
+    } else if (activeTrip && Array.isArray(activeDays) && activeDays.length > 0) {
+        const daySelect = document.createElement('select');
+        daySelect.id = 'selected-hotel-day-select';
+        daySelect.className = 'form-control';
+        daySelect.setAttribute('aria-label', 'Choose itinerary day for accommodation');
+
+        activeDays.forEach((d) => {
+            const opt = document.createElement('option');
+            opt.value = d.id;
+            opt.textContent = `Day ${d.dayNumber}: ${d.title}`;
+            daySelect.appendChild(opt);
+        });
+        controls.appendChild(daySelect);
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.id = 'btn-add-selected-hotel';
+        addBtn.className = 'tp-btn-sm tp-btn-primary';
+        addBtn.textContent = 'Add Hotel to Selected Day';
+        addBtn.disabled = isAddingSelectedHotel;
+        addBtn.addEventListener('click', () => handleAddSelectedHotelToDay(daySelect.value));
+        controls.appendChild(addBtn);
+
+        const customizeBtn = document.createElement('button');
+        customizeBtn.type = 'button';
+        customizeBtn.className = 'tp-btn-sm';
+        customizeBtn.textContent = 'Customize Details';
+        customizeBtn.addEventListener('click', () => openActivityEditorForSelectedHotel(daySelect.value));
+        controls.appendChild(customizeBtn);
+    } else if (activeTrip) {
+        const note = document.createElement('p');
+        note.className = 'selected-hotel-status-note';
+        note.textContent = `Trip "${activeTrip.tripName}" has no itinerary days yet. Add a day first to attach this accommodation.`;
+        controls.appendChild(note);
+
+        const addDayBtn = document.createElement('button');
+        addDayBtn.type = 'button';
+        addDayBtn.className = 'tp-btn-sm tp-btn-primary';
+        addDayBtn.textContent = '+ Add Day 1';
+        addDayBtn.addEventListener('click', () => openDayEditor(null));
+        controls.appendChild(addDayBtn);
+    } else {
+        const note = document.createElement('p');
+        note.className = 'selected-hotel-status-note';
+        note.textContent =
+            userTripsCache.length > 0
+                ? 'Select a saved trip from the selector on the left (or create a new trip) to add this accommodation to an itinerary day.'
+                : 'Create your trip using the form on the left first, then add this accommodation to any day of your itinerary.';
+        controls.appendChild(note);
+
+        const focusBtn = document.createElement('button');
+        focusBtn.type = 'button';
+        focusBtn.className = 'tp-btn-sm tp-btn-primary';
+        focusBtn.textContent = userTripsCache.length > 0 ? 'Choose / Create Trip' : 'Start Creating Trip';
+        focusBtn.addEventListener('click', () => {
+            const targetInput =
+                userTripsCache.length > 0
+                    ? document.getElementById('saved-trips-select')
+                    : document.getElementById('trip-name-input');
+            if (targetInput) {
+                targetInput.focus();
+                targetInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        });
+        controls.appendChild(focusBtn);
+    }
+
+    panel.appendChild(controls);
+}
+
+async function handleAddSelectedHotelToDay(dayId) {
+    if (!pendingSelectedHotel || !activeTrip || !dayId || isAddingSelectedHotel) return;
+
+    const hotel = pendingSelectedHotel;
+    const btn = document.getElementById('btn-add-selected-hotel');
+    const targetDay = activeDays.find((d) => d.id === dayId);
+    const notesText = buildSelectedHotelNotes(hotel);
+    const encodedDescription = window.TripUI?.encodeGeoNotes
+        ? window.TripUI.encodeGeoNotes(notesText, hotel.latitude, hotel.longitude)
+        : notesText || null;
+
+    const payload = {
+        activityName: hotel.name,
+        category: 'lodging',
+        startTime: null,
+        endTime: null,
+        location: hotel.address || hotel.dest || null,
+        estimatedCost: 0,
+        description: encodedDescription,
+    };
+
+    try {
+        isAddingSelectedHotel = true;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Adding...';
+        }
+
+        await window.TripUI.apiFetch(`/api/days/${encodeURIComponent(dayId)}/activities`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
+
+        const actRes = await window.TripUI.apiFetch(`/api/days/${encodeURIComponent(dayId)}/activities`);
+        const updatedActivities = actRes.data?.activities || [];
+        const dayIndex = activeDays.findIndex((d) => d.id === dayId);
+        if (dayIndex !== -1) {
+            activeDays[dayIndex].activities = updatedActivities;
+            renderDaysList(activeDays);
+        }
+
+        const dayLabel = targetDay ? `Day ${targetDay.dayNumber}` : 'selected day';
+        window.TripUI.showBanner(
+            'planner-feedback-banner',
+            `Added "${hotel.name}" as lodging to ${dayLabel} of "${activeTrip.tripName}".`,
+            'success'
+        );
+        window.TripUI.showToast?.(`"${hotel.name}" added to ${dayLabel}.`, 'success');
+    } catch (err) {
+        window.TripUI.showBanner('planner-feedback-banner', err.message || 'Failed to add hotel to itinerary day.', 'error');
+    } finally {
+        isAddingSelectedHotel = false;
+        renderSelectedHotelPanel();
+    }
+}
+
+async function openActivityEditorForSelectedHotel(dayId) {
+    if (!pendingSelectedHotel || !dayId) return;
+    await openActivityEditor(dayId, null);
+
+    const hotel = pendingSelectedHotel;
+    const heading = document.getElementById('activity-editor-heading');
+    const nameInput = document.getElementById('act-name-input');
+    const catInput = document.getElementById('act-category-input');
+    const locInput = document.getElementById('act-location-input');
+    const descInput = document.getElementById('act-desc-input');
+    const latInput = document.getElementById('act-lat-input');
+    const lngInput = document.getElementById('act-lng-input');
+
+    if (heading) heading.textContent = `Add Accommodation: ${hotel.name}`;
+    if (nameInput) nameInput.value = hotel.name;
+    if (catInput) catInput.value = 'lodging';
+    if (locInput) locInput.value = hotel.address || hotel.dest || '';
+    if (descInput) descInput.value = buildSelectedHotelNotes(hotel);
+    if (latInput) latInput.value = hotel.latitude !== null ? String(hotel.latitude) : '';
+    if (lngInput) lngInput.value = hotel.longitude !== null ? String(hotel.longitude) : '';
 }

@@ -210,9 +210,21 @@ function renderProfileTripsList(trips) {
 
         const thumb = document.createElement('img');
         thumb.className = 'trip-summary-thumb';
-        thumb.src = window.TripUI ? window.TripUI.getDestinationPhoto(trip.destination) : '';
         thumb.alt = trip.destination;
         thumb.loading = 'lazy';
+        thumb.decoding = 'async';
+        thumb.referrerPolicy = 'no-referrer';
+        thumb.onerror = () => {
+            if (window.TripUI?.createSafeImageFallbackNode) {
+                const ph = window.TripUI.createSafeImageFallbackNode(trip.destination || 'Trip');
+                ph.className = 'trip-summary-thumb tp-img-fallback-box';
+                ph.style.minHeight = '0';
+                ph.style.padding = '0.35rem';
+                ph.style.fontSize = '0.72rem';
+                thumb.replaceWith(ph);
+            }
+        };
+        thumb.src = window.TripUI ? window.TripUI.getDestinationPhoto(trip.destination) : '';
 
         const left = document.createElement('div');
 

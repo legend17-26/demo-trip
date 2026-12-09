@@ -9,9 +9,100 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
         syncNavbarAuthState();
     }
+    initTransparentNavbarControls();
     initHeroDestinationAutocomplete();
     initHeroBackgroundSlideshow();
 });
+
+function initTransparentNavbarControls() {
+    const navbar = document.querySelector('.navbar.navbar-transparent');
+    const navLinks = navbar ? navbar.querySelector('.nav-links') : null;
+    const toggleBtn = document.getElementById('nav-mobile-toggle');
+    const mobileSearchBtn = document.getElementById('nav-mobile-search-btn');
+    const searchInput = document.getElementById('destination-search');
+    if (!navbar || !navLinks) return;
+
+    const iconMenu = toggleBtn ? toggleBtn.querySelector('.icon-menu') : null;
+    const iconClose = toggleBtn ? toggleBtn.querySelector('.icon-close') : null;
+
+    function setNavOpen(open) {
+        navLinks.classList.toggle('mobile-open', open);
+        navbar.classList.toggle('mobile-nav-open', open);
+        if (open) {
+            navbar.classList.remove('mobile-search-open');
+            if (mobileSearchBtn) mobileSearchBtn.setAttribute('aria-expanded', 'false');
+        }
+        if (toggleBtn) {
+            toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        if (iconMenu) iconMenu.style.display = open ? 'none' : 'block';
+        if (iconClose) iconClose.style.display = open ? 'block' : 'none';
+    }
+
+    function setMobileSearchOpen(open) {
+        navbar.classList.toggle('mobile-search-open', open);
+        if (open) {
+            setNavOpen(false);
+            if (searchInput) {
+                setTimeout(() => searchInput.focus(), 60);
+            }
+        }
+        if (mobileSearchBtn) {
+            mobileSearchBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+    }
+
+    if (toggleBtn) {
+        toggleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const willOpen = !navLinks.classList.contains('mobile-open');
+            setNavOpen(willOpen);
+        });
+    }
+
+    if (mobileSearchBtn) {
+        mobileSearchBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const willOpen = !navbar.classList.contains('mobile-search-open');
+            setMobileSearchOpen(willOpen);
+        });
+    }
+
+    navLinks.querySelectorAll('a').forEach((link) => {
+        link.addEventListener('click', () => {
+            setNavOpen(false);
+        });
+    });
+
+    document.addEventListener('click', (e) => {
+        if (!navbar.contains(e.target)) {
+            if (navLinks.classList.contains('mobile-open')) {
+                setNavOpen(false);
+            }
+            if (navbar.classList.contains('mobile-search-open')) {
+                setMobileSearchOpen(false);
+            }
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            if (navLinks.classList.contains('mobile-open')) {
+                setNavOpen(false);
+            }
+            if (navbar.classList.contains('mobile-search-open')) {
+                setMobileSearchOpen(false);
+            }
+        }
+    });
+
+    window.addEventListener('resize', () => {
+        if (window.innerWidth > 1120) {
+            setNavOpen(false);
+            setMobileSearchOpen(false);
+        }
+    }, { passive: true });
+}
 
 async function syncNavbarAuthState() {
     const navbar = document.querySelector('.navbar');
@@ -47,7 +138,7 @@ async function syncNavbarAuthState() {
                 container.innerHTML = '';
                 const profileLink = document.createElement('a');
                 profileLink.href = 'profile.html';
-                profileLink.style.cssText = 'font-weight: 600; color: var(--primary); display: inline-flex; align-items: center; gap: 6px;';
+                profileLink.className = 'nav-user-pill';
                 const avatarSpan = document.createElement('span');
                 avatarSpan.textContent = user.profile?.profileImage || '✈️';
                 profileLink.appendChild(avatarSpan);
@@ -83,24 +174,28 @@ async function executeGlobalLogout(event) {
     }
 }
 
+let heroAutocompleteController = null;
+
 function handleSearch() {
     const inputElement = document.getElementById('destination-search');
     if (!inputElement) return;
 
     const locationQuery = inputElement.value.trim();
-
-    if (locationQuery) {
-        const dropdown = document.getElementById('hero-search-suggestions');
-        if (dropdown) dropdown.style.display = 'none';
-
-        const params = new URLSearchParams({ query: locationQuery });
-        window.location.href = `search.html?${params.toString()}`;
-    } else {
+    if (!locationQuery) {
         inputElement.focus();
         if (window.TripUI) {
-            window.TripUI.showToast('Enter a destination city or hub to search.', 'info');
+            window.TripUI.showToast('Enter a destination city, state, or country to search.', 'info');
         }
+        return;
     }
+
+    if (heroAutocompleteController && typeof heroAutocompleteController.handleExplicitSubmit === 'function') {
+        heroAutocompleteController.handleExplicitSubmit();
+        return;
+    }
+
+    const params = new URLSearchParams({ query: locationQuery });
+    window.location.href = `search.html?${params.toString()}`;
 }
 
 function initHeroDestinationAutocomplete() {
@@ -111,30 +206,38 @@ function initHeroDestinationAutocomplete() {
     let debounceTimer = null;
     let currentSearchSeq = 0;
     let currentSuggestions = [];
+    let currentQueryText = '';
+    let currentScope = 'default_in';
+    let isWorldwideMode = false;
     let activeIndex = -1;
     let activeAbortController = null;
+    let selectedPlace = null;
+    let selectedPlaceLabel = '';
     const clientQueryCache = new Map();
-
-    function escapeHtml(text) {
-        return String(text || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
 
     function formatPlaceSubtitle(place) {
         const parts = [];
-        const nameLower = (place.name || '').toLowerCase();
+        const nameLower = (place.name || '').trim().toLowerCase();
+        const typeLower = String(place.placeType || place.category || '').toLowerCase();
 
-        if (place.city && place.city.toLowerCase() !== nameLower && !parts.some(p => p.toLowerCase() === place.city.toLowerCase())) {
+        // For states like Goa, India -> show "Goa, India" clearly
+        if (typeLower === 'state') {
+            const stateName = place.state || place.region || place.name;
+            if (stateName) parts.push(stateName);
+            if (place.country && place.country.toLowerCase() !== stateName.toLowerCase()) {
+                parts.push(place.country);
+            }
+            return parts.join(', ') || place.formattedAddress || '';
+        }
+
+        if (place.city && place.city.toLowerCase() !== nameLower && !parts.some((p) => p.toLowerCase() === place.city.toLowerCase())) {
             parts.push(place.city);
         }
-        if (place.region && place.region.toLowerCase() !== nameLower && !parts.some(p => p.toLowerCase() === place.region.toLowerCase())) {
-            parts.push(place.region);
+        const regionVal = place.state || place.region;
+        if (regionVal && regionVal.toLowerCase() !== nameLower && !parts.some((p) => p.toLowerCase() === regionVal.toLowerCase())) {
+            parts.push(regionVal);
         }
-        if (place.country && place.country.toLowerCase() !== nameLower && !parts.some(p => p.toLowerCase() === place.country.toLowerCase())) {
+        if (place.country && place.country.toLowerCase() !== nameLower && !parts.some((p) => p.toLowerCase() === place.country.toLowerCase())) {
             parts.push(place.country);
         }
 
@@ -144,19 +247,64 @@ function initHeroDestinationAutocomplete() {
         return place.formattedAddress || place.country || '';
     }
 
-    function getCategoryIconSvg(category) {
-        const cat = String(category || '').toLowerCase();
+    function formatSelectedInputLabel(place) {
+        const sub = formatPlaceSubtitle(place);
+        if (!sub) return place.name || '';
+        if (sub.toLowerCase().startsWith((place.name || '').toLowerCase())) {
+            return sub;
+        }
+        return `${place.name}, ${sub}`;
+    }
+
+    function formatPlaceTypeBadge(place) {
+        const raw = String(place.placeType || place.category || 'place').toLowerCase();
+        if (raw === 'country') return 'COUNTRY';
+        if (raw === 'state') return 'STATE';
+        if (raw === 'region') return 'REGION';
+        if (raw === 'city') return 'CITY';
+        if (raw === 'locality') return 'LOCALITY';
+        return raw.replace(/_/g, ' ').toUpperCase();
+    }
+
+    function buildHighlightedTitleFragment(text, query) {
+        const frag = document.createDocumentFragment();
+        const safeText = String(text || '');
+        const primaryToken = String(query || '').split(',')[0].trim();
+        if (!primaryToken || primaryToken.length < 2) {
+            frag.appendChild(document.createTextNode(safeText));
+            return frag;
+        }
+        const idx = safeText.toLowerCase().indexOf(primaryToken.toLowerCase());
+        if (idx === -1) {
+            frag.appendChild(document.createTextNode(safeText));
+            return frag;
+        }
+        if (idx > 0) {
+            frag.appendChild(document.createTextNode(safeText.slice(0, idx)));
+        }
+        const mark = document.createElement('mark');
+        mark.className = 'tp-suggest-match';
+        mark.textContent = safeText.slice(idx, idx + primaryToken.length);
+        frag.appendChild(mark);
+        if (idx + primaryToken.length < safeText.length) {
+            frag.appendChild(document.createTextNode(safeText.slice(idx + primaryToken.length)));
+        }
+        return frag;
+    }
+
+    function getCategoryIconSvg(place) {
+        const cat = String(place.placeType || place.category || '').toLowerCase();
+        if (cat === 'country') {
+            return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+        }
+        if (cat === 'state' || cat === 'region') {
+            return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></svg>';
+        }
         if (cat === 'beach') {
             return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 18c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M12 2v10"/><path d="M17 12a5 5 0 0 0-10 0"/></svg>';
         }
-        if (cat === 'religious') {
-            return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M7 7h10M6 14h12"/></svg>';
-        }
         if (cat === 'nature' || cat === 'mountain' || cat === 'waterfall') {
             return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg>';
-        }
-        if (cat === 'museum' || cat === 'historical') {
-            return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10h20L12 3 2 10z"/></svg>';
         }
         return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>';
     }
@@ -168,15 +316,38 @@ function initHeroDestinationAutocomplete() {
         activeIndex = -1;
     }
 
-    function selectSuggestion(place) {
+    function navigateWithSelectedPlace(place) {
         if (!place) return;
-        const targetQuery = place.name || place.formattedAddress || '';
-        input.value = targetQuery;
-        closeDropdown();
-        if (targetQuery) {
-            const params = new URLSearchParams({ query: targetQuery });
-            window.location.href = `search.html?${params.toString()}`;
+        const lat = Number(place.latitude);
+        const lng = Number(place.longitude);
+        const coordsOk = window.TripUI
+            ? window.TripUI.isValidCoordinate(lat, lng) && !(lat === 0 && lng === 0)
+            : Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+
+        if (!coordsOk) {
+            window.TripUI?.showToast('Selected location is missing valid coordinates. Please choose another result.', 'error');
+            return;
         }
+
+        selectedPlace = place;
+        selectedPlaceLabel = formatSelectedInputLabel(place);
+        input.value = selectedPlaceLabel;
+        closeDropdown();
+
+        if (window.TripUI && typeof window.TripUI.buildSelectedDestinationUrl === 'function') {
+            window.location.href = window.TripUI.buildSelectedDestinationUrl('search.html', place);
+            return;
+        }
+
+        const params = new URLSearchParams({
+            query: selectedPlaceLabel,
+            placeId: place.placeId || '',
+            lat: lat.toFixed(6),
+            lng: lng.toFixed(6),
+            country: place.country || '',
+            countryCode: place.countryCode || '',
+        });
+        window.location.href = `search.html?${params.toString()}`;
     }
 
     function setHighlight(newIndex, scroll = true) {
@@ -196,6 +367,51 @@ function initHeroDestinationAutocomplete() {
         activeIndex = newIndex;
     }
 
+    function buildScopeFooter(scope, query) {
+        const footer = document.createElement('div');
+        footer.className = 'tp-suggest-footer';
+
+        const status = document.createElement('span');
+        if (scope === 'country') {
+            status.textContent = 'Filtered to requested country';
+            footer.appendChild(status);
+            return footer;
+        }
+
+        if (scope === 'worldwide' || isWorldwideMode) {
+            status.textContent = 'Searching worldwide';
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tp-suggest-scope-btn';
+            btn.textContent = 'Prefer India';
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                isWorldwideMode = false;
+                fetchSuggestions(query, { worldwide: false, bypassDebounce: true });
+            });
+            footer.appendChild(status);
+            footer.appendChild(btn);
+            return footer;
+        }
+
+        status.textContent = 'Default preference: India';
+        const worldBtn = document.createElement('button');
+        worldBtn.type = 'button';
+        worldBtn.className = 'tp-suggest-scope-btn';
+        worldBtn.setAttribute('data-action', 'search-worldwide');
+        worldBtn.textContent = 'Search worldwide →';
+        worldBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            isWorldwideMode = true;
+            fetchSuggestions(query, { worldwide: true, bypassDebounce: true });
+        });
+        footer.appendChild(status);
+        footer.appendChild(worldBtn);
+        return footer;
+    }
+
     function renderLoading() {
         activeIndex = -1;
         currentSuggestions = [];
@@ -208,34 +424,66 @@ function initHeroDestinationAutocomplete() {
         dropdown.style.display = 'block';
     }
 
-    function renderEmpty(query) {
+    function renderEmpty(query, scope = 'default_in') {
         activeIndex = -1;
         currentSuggestions = [];
-        dropdown.innerHTML = `
-            <div class="tp-suggest-status tp-suggest-empty">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                <span>No destinations found for "<strong>${escapeHtml(query)}</strong>". Try another city or spelling.</span>
-            </div>
-        `;
+        dropdown.innerHTML = '';
+
+        const box = document.createElement('div');
+        box.className = 'tp-suggest-status tp-suggest-empty';
+        box.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+        const msg = document.createElement('span');
+        msg.textContent = `No destinations found for "${query}". Try adding a country name or searching worldwide.`;
+        box.appendChild(msg);
+        dropdown.appendChild(box);
+        dropdown.appendChild(buildScopeFooter(scope, query));
         dropdown.style.display = 'block';
     }
 
-    function renderError() {
+    function renderError(query) {
         activeIndex = -1;
         currentSuggestions = [];
-        dropdown.innerHTML = `
-            <div class="tp-suggest-status tp-suggest-error">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                <span>Unable to search destinations. Please check your connection and try again.</span>
-            </div>
-        `;
+        dropdown.innerHTML = '';
+
+        const box = document.createElement('div');
+        box.className = 'tp-suggest-status tp-suggest-error';
+        box.style.justifyContent = 'space-between';
+
+        const leftWrap = document.createElement('div');
+        leftWrap.style.cssText = 'display:flex; align-items:center; gap:0.55rem;';
+        leftWrap.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+        const txt = document.createElement('span');
+        txt.textContent = 'Unable to search destinations right now.';
+        leftWrap.appendChild(txt);
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'tp-suggest-retry-btn';
+        retryBtn.textContent = 'Retry';
+        retryBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            fetchSuggestions(query, { worldwide: isWorldwideMode, bypassDebounce: true, bypassCache: true });
+        });
+
+        box.appendChild(leftWrap);
+        box.appendChild(retryBtn);
+        dropdown.appendChild(box);
         dropdown.style.display = 'block';
     }
 
-    function renderPlaces(places) {
+    function renderPlaces(places, query, scope = 'default_in', ambiguityPrompt = false) {
         activeIndex = -1;
         currentSuggestions = places;
+        currentScope = scope;
         dropdown.innerHTML = '';
+
+        if (ambiguityPrompt && places.length > 1) {
+            const hint = document.createElement('div');
+            hint.className = 'tp-suggest-ambiguity-hint';
+            hint.textContent = 'Multiple matching locations found — select a specific destination below:';
+            dropdown.appendChild(hint);
+        }
 
         places.forEach((place, index) => {
             const row = document.createElement('div');
@@ -249,14 +497,14 @@ function initHeroDestinationAutocomplete() {
 
             const iconWrap = document.createElement('span');
             iconWrap.className = 'tp-suggest-icon';
-            iconWrap.innerHTML = getCategoryIconSvg(place.category);
+            iconWrap.innerHTML = getCategoryIconSvg(place);
 
             const info = document.createElement('div');
             info.className = 'tp-suggest-info';
 
             const title = document.createElement('div');
             title.className = 'tp-suggest-title';
-            title.textContent = place.name;
+            title.appendChild(buildHighlightedTitleFragment(place.name, query));
 
             const sub = document.createElement('div');
             sub.className = 'tp-suggest-sub';
@@ -269,15 +517,13 @@ function initHeroDestinationAutocomplete() {
             left.appendChild(info);
             row.appendChild(left);
 
-            if (place.category) {
-                const tag = document.createElement('span');
-                tag.className = 'tp-suggest-tag';
-                tag.textContent = place.category.replace(/_/g, ' ');
-                row.appendChild(tag);
-            }
+            const tag = document.createElement('span');
+            tag.className = 'tp-suggest-tag';
+            tag.textContent = formatPlaceTypeBadge(place);
+            row.appendChild(tag);
 
             row.addEventListener('click', () => {
-                selectSuggestion(place);
+                navigateWithSelectedPlace(place);
             });
 
             row.addEventListener('mouseenter', () => {
@@ -287,73 +533,118 @@ function initHeroDestinationAutocomplete() {
             dropdown.appendChild(row);
         });
 
+        dropdown.appendChild(buildScopeFooter(scope, query));
         dropdown.style.display = 'block';
     }
 
-    input.addEventListener('input', (e) => {
-        const query = e.target.value.trim();
-        clearTimeout(debounceTimer);
+    async function fetchSuggestions(query, opts = {}) {
+        const cleanQ = String(query || '').trim();
+        const useWorldwide = Boolean(opts.worldwide);
+        currentQueryText = cleanQ;
 
+        clearTimeout(debounceTimer);
         if (activeAbortController) {
             activeAbortController.abort();
             activeAbortController = null;
         }
 
-        if (query.length < 2) {
+        if (cleanQ.length < 2) {
             closeDropdown();
-            return;
+            return [];
         }
 
-        const normalizedQ = query.toLowerCase();
-        if (clientQueryCache.has(normalizedQ)) {
-            const cachedPlaces = clientQueryCache.get(normalizedQ);
-            if (cachedPlaces.length === 0) {
-                renderEmpty(query);
+        const cacheKey = `${cleanQ.toLowerCase()}|${useWorldwide ? 'world' : 'pref'}`;
+        if (!opts.bypassCache && clientQueryCache.has(cacheKey)) {
+            const cached = clientQueryCache.get(cacheKey);
+            if (cached.places.length === 0) {
+                renderEmpty(cleanQ, cached.scope);
             } else {
-                renderPlaces(cachedPlaces);
+                renderPlaces(cached.places, cleanQ, cached.scope, Boolean(opts.ambiguityPrompt));
             }
-            return;
+            return cached.places;
         }
 
-        debounceTimer = setTimeout(async () => {
+        const executeFetch = async () => {
             renderLoading();
             const seq = ++currentSearchSeq;
             activeAbortController = new AbortController();
 
             try {
-                const response = await fetch(`/api/geo/search?q=${encodeURIComponent(query)}&autocomplete=true&limit=8`, {
-                    headers: { 'Accept': 'application/json' },
-                    signal: activeAbortController.signal
+                const apiParams = new URLSearchParams({
+                    q: cleanQ,
+                    autocomplete: 'true',
+                    limit: '8',
+                });
+                if (useWorldwide) {
+                    apiParams.set('worldwide', 'true');
+                }
+
+                const response = await fetch(`/api/geo/search?${apiParams.toString()}`, {
+                    headers: { Accept: 'application/json' },
+                    signal: activeAbortController.signal,
                 });
 
-                if (seq !== currentSearchSeq) return;
+                // Strictly ignore stale responses
+                if (seq !== currentSearchSeq) return [];
 
                 if (!response.ok) {
-                    renderError();
-                    return;
+                    renderError(cleanQ);
+                    return [];
                 }
 
                 const result = await response.json();
-                if (seq !== currentSearchSeq) return;
+                if (seq !== currentSearchSeq) return [];
 
-                const places = result.data?.places || [];
-                clientQueryCache.set(normalizedQ, places);
+                const rawPlaces = result.data?.places || [];
+                const validPlaces = rawPlaces.filter((p) => {
+                    const lat = Number(p.latitude);
+                    const lng = Number(p.longitude);
+                    return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && !(lat === 0 && lng === 0);
+                });
+                const scope = result.data?.scope || (useWorldwide ? 'worldwide' : 'default_in');
 
-                if (places.length === 0) {
-                    renderEmpty(query);
+                clientQueryCache.set(cacheKey, { places: validPlaces, scope });
+
+                if (validPlaces.length === 0) {
+                    renderEmpty(cleanQ, scope);
                 } else {
-                    renderPlaces(places);
+                    renderPlaces(validPlaces, cleanQ, scope, Boolean(opts.ambiguityPrompt));
                 }
+                return validPlaces;
             } catch (err) {
-                if (err.name === 'AbortError' || seq !== currentSearchSeq) return;
+                if (err.name === 'AbortError' || seq !== currentSearchSeq) return [];
                 console.warn('Hero autocomplete failed:', err);
-                renderError();
+                renderError(cleanQ);
+                return [];
             } finally {
                 if (seq === currentSearchSeq) {
                     activeAbortController = null;
                 }
             }
+        };
+
+        if (opts.bypassDebounce) {
+            return await executeFetch();
+        }
+
+        debounceTimer = setTimeout(() => {
+            executeFetch();
         }, 180);
+        return [];
+    }
+
+    input.addEventListener('input', (e) => {
+        const query = e.target.value.trim();
+        // Reset explicit selection whenever user edits text
+        if (selectedPlace && query !== selectedPlaceLabel) {
+            selectedPlace = null;
+            selectedPlaceLabel = '';
+        }
+        // Reset temporary worldwide toggle when user clears input
+        if (query.length < 2) {
+            isWorldwideMode = false;
+        }
+        fetchSuggestions(query, { worldwide: isWorldwideMode });
     });
 
     input.addEventListener('keydown', (e) => {
@@ -372,9 +663,7 @@ function initHeroDestinationAutocomplete() {
         } else if (e.key === 'Enter') {
             if (dropdown.style.display !== 'none' && activeIndex >= 0 && currentSuggestions[activeIndex]) {
                 e.preventDefault();
-                selectSuggestion(currentSuggestions[activeIndex]);
-            } else {
-                closeDropdown();
+                navigateWithSelectedPlace(currentSuggestions[activeIndex]);
             }
         } else if (e.key === 'Escape') {
             closeDropdown();
@@ -386,6 +675,48 @@ function initHeroDestinationAutocomplete() {
             closeDropdown();
         }
     });
+
+    heroAutocompleteController = {
+        async handleExplicitSubmit() {
+            const query = input.value.trim();
+            if (!query) return;
+
+            // 1. If user explicitly selected a place and hasn't edited the input, use it directly
+            if (selectedPlace && query === selectedPlaceLabel) {
+                navigateWithSelectedPlace(selectedPlace);
+                return;
+            }
+
+            // 2. If user highlighted an option via keyboard, select it
+            if (dropdown.style.display !== 'none' && activeIndex >= 0 && currentSuggestions[activeIndex]) {
+                navigateWithSelectedPlace(currentSuggestions[activeIndex]);
+                return;
+            }
+
+            // 3. Ensure we have fresh suggestions for the current input
+            let suggestions = currentSuggestions;
+            if (query.toLowerCase() !== currentQueryText.toLowerCase() || suggestions.length === 0) {
+                suggestions = await fetchSuggestions(query, {
+                    worldwide: isWorldwideMode,
+                    bypassDebounce: true,
+                    ambiguityPrompt: true,
+                });
+            }
+
+            // 4. If exactly 1 unambiguous match exists, navigate with its exact coordinates
+            if (suggestions.length === 1) {
+                navigateWithSelectedPlace(suggestions[0]);
+                return;
+            }
+
+            // 5. Multiple suggestions -> require explicit user selection instead of silently picking result #0
+            if (suggestions.length > 1) {
+                renderPlaces(suggestions, query, currentScope, true);
+                setHighlight(0, false);
+                input.focus();
+            }
+        },
+    };
 }
 
 /**

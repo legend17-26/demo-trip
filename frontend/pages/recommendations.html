@@ -3,15 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hotels, Flights &amp; Packages Marketplace — TripPlanner</title>
+    <title>Hotels Discovery, Flights &amp; Packages — TripPlanner</title>
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
     <style>
         .market-hero {
-            margin-top: var(--nav-height);
-            padding: 3rem 0 2.5rem;
+            margin-top: 0;
+            padding: 3.25rem 0 2.75rem;
             background:
-                linear-gradient(125deg, rgba(11, 37, 69, 0.92) 0%, rgba(29, 78, 216, 0.8) 65%, rgba(249, 115, 22, 0.72) 100%),
-                url('https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1800&q=80');
+                linear-gradient(125deg, rgba(16, 42, 67, 0.92) 0%, rgba(24, 59, 86, 0.84) 70%, rgba(16, 42, 67, 0.92) 100%),
+                url('https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1800&q=80'),
+                url('images/hero-slides/coastal-santorini.jpg');
             background-size: cover;
             background-position: center;
             color: var(--white);
@@ -28,7 +30,7 @@
             align-items: center;
             flex-wrap: wrap;
             gap: 1rem;
-            margin-bottom: 2rem;
+            margin-bottom: 1.5rem;
             background: var(--white);
             border: 1px solid var(--border);
             border-radius: 16px;
@@ -82,10 +84,214 @@
             box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
         }
 
+        /* Real OSM Hotel Discovery Search Panel */
+        .hotel-discovery-panel {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 1.25rem;
+            box-shadow: var(--shadow-sm);
+            margin-bottom: 1.5rem;
+        }
+
+        .hotel-search-form {
+            display: grid;
+            grid-template-columns: minmax(220px, 1.8fr) minmax(150px, 0.85fr) minmax(110px, 0.6fr) auto auto;
+            gap: 0.75rem;
+            align-items: end;
+        }
+
+        .hotel-field {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            gap: 0.3rem;
+        }
+
+        .hotel-field label {
+            font-size: 0.74rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-light);
+        }
+
+        .hotel-input,
+        .hotel-select {
+            width: 100%;
+            height: 42px;
+            padding: 0 0.85rem;
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            color: var(--text-dark);
+            background: var(--white);
+            outline: none;
+        }
+
+        .hotel-input:focus,
+        .hotel-select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+        }
+
+        .hotel-autocomplete-dropdown {
+            position: absolute;
+            top: calc(100% + 4px);
+            left: 0;
+            right: 0;
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: var(--shadow-lg);
+            z-index: 1200;
+            max-height: 260px;
+            overflow-y: auto;
+            display: none;
+        }
+
+        .hotel-suggest-row {
+            padding: 0.65rem 0.9rem;
+            border-bottom: 1px solid #f1f5f9;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.86rem;
+        }
+
+        .hotel-suggest-row:hover,
+        .hotel-suggest-row.is-highlighted {
+            background: var(--primary-tint);
+        }
+
+        .hotel-quick-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            margin-top: 0.9rem;
+            padding-top: 0.85rem;
+            border-top: 1px solid var(--border);
+        }
+
+        .hotel-quick-cities {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+        }
+
+        .hotel-city-chip {
+            font-size: 0.78rem;
+            font-weight: 600;
+            padding: 0.28rem 0.7rem;
+            border-radius: 999px;
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            color: var(--text-body);
+            cursor: pointer;
+            transition: var(--transition-smooth);
+        }
+
+        .hotel-city-chip:hover {
+            border-color: var(--primary);
+            color: var(--primary);
+            background: var(--primary-tint);
+        }
+
+        .hotel-view-controls {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+        }
+
+        .hotel-view-btn {
+            padding: 0.38rem 0.8rem;
+            border-radius: 8px;
+            border: 1px solid var(--border-strong);
+            background: var(--white);
+            font-family: inherit;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-body);
+            cursor: pointer;
+        }
+
+        .hotel-view-btn.active {
+            background: var(--tp-navy);
+            color: var(--white);
+            border-color: var(--tp-navy);
+        }
+
+        .hotel-meta-strip {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            margin-bottom: 1.15rem;
+            font-size: 0.84rem;
+            color: var(--text-light);
+        }
+
+        .osm-attribution-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.28rem 0.7rem;
+            border-radius: 999px;
+            background: #f1f5f9;
+            border: 1px solid var(--border);
+            font-size: 0.78rem;
+            color: var(--text-body);
+        }
+
+        .osm-attribution-pill a {
+            color: var(--primary);
+            font-weight: 600;
+            text-decoration: underline;
+        }
+
+        .hotel-discovery-layout {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 1.5rem;
+            align-items: start;
+        }
+
+        .hotel-discovery-layout.split-map-mode {
+            grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr);
+        }
+
+        .hotel-map-panel {
+            display: none;
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            box-shadow: var(--shadow-sm);
+            position: sticky;
+            top: 1.25rem;
+        }
+
+        .hotel-discovery-layout.split-map-mode .hotel-map-panel {
+            display: block;
+        }
+
+        #hotel-leaflet-map {
+            width: 100%;
+            height: 540px;
+            background: #e2e8f0;
+        }
+
         .deals-grid-canvas {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-            gap: 1.75rem;
+            grid-template-columns: repeat(auto-fill, minmax(305px, 1fr));
+            gap: 1.5rem;
         }
 
         .deal-card {
@@ -100,16 +306,19 @@
         }
 
         .deal-card:hover {
-            transform: translateY(-6px);
+            transform: translateY(-4px);
             box-shadow: var(--shadow-lg);
             border-color: #93c5fd;
         }
 
         .deal-media-wrap {
             position: relative;
-            height: 210px;
+            height: 195px;
             overflow: hidden;
-            background: #cbd5e1;
+            background: linear-gradient(135deg, #e2e8f0 0%, #f1f5f9 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
         .deal-img-frame {
@@ -120,7 +329,35 @@
         }
 
         .deal-card:hover .deal-img-frame {
-            transform: scale(1.07);
+            transform: scale(1.05);
+        }
+
+        .hotel-img-placeholder {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            color: #64748b;
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-align: center;
+            padding: 1rem;
+        }
+
+        .hotel-img-credit {
+            position: absolute;
+            bottom: 8px;
+            right: 8px;
+            background: rgba(11, 37, 69, 0.72);
+            color: #f8fafc;
+            font-size: 0.68rem;
+            padding: 0.16rem 0.48rem;
+            border-radius: 6px;
+            max-width: 85%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .deal-discount-tag {
@@ -131,12 +368,25 @@
             color: var(--white);
             font-size: 0.72rem;
             font-weight: 700;
-            padding: 0.28rem 0.65rem;
+            padding: 0.26rem 0.65rem;
             border-radius: 999px;
         }
 
+        .hotel-category-pill {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            background: rgba(11, 37, 69, 0.86);
+            color: #ffffff;
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 0.25rem 0.65rem;
+            border-radius: 999px;
+            backdrop-filter: blur(6px);
+        }
+
         .deal-body {
-            padding: 1.35rem;
+            padding: 1.25rem;
             display: flex;
             flex-direction: column;
             flex: 1;
@@ -149,8 +399,134 @@
             align-items: center;
             gap: 0.5rem;
             flex-wrap: wrap;
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             font-weight: 600;
+        }
+
+        .hotel-tags-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+            margin-top: 0.15rem;
+        }
+
+        .hotel-tag-chip {
+            font-size: 0.74rem;
+            font-weight: 600;
+            color: var(--text-body);
+            background: var(--bg-light);
+            border: 1px solid var(--border);
+            padding: 0.18rem 0.5rem;
+            border-radius: 6px;
+        }
+
+        .hotel-card-actions {
+            margin-top: auto;
+            padding-top: 0.85rem;
+            border-top: 1px solid var(--border);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            align-items: center;
+        }
+
+        .btn-official-site {
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
+            color: var(--white);
+            border: none;
+            padding: 0.55rem 0.95rem;
+            border-radius: 9px;
+            font-family: inherit;
+            font-size: 0.82rem;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            text-decoration: none;
+            transition: var(--transition-smooth);
+        }
+
+        .btn-official-site:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 14px rgba(249, 115, 22, 0.32);
+        }
+
+        .btn-direct-booking {
+            background: var(--primary);
+            color: var(--white);
+            border: none;
+            padding: 0.52rem 0.9rem;
+            border-radius: 9px;
+            font-family: inherit;
+            font-size: 0.8rem;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            text-decoration: none;
+            transition: var(--transition-smooth);
+        }
+
+        .btn-direct-booking:hover {
+            background: var(--primary-hover);
+            transform: translateY(-1px);
+        }
+
+        .hotel-secondary-meta {
+            margin-top: 0.55rem;
+            font-size: 0.74rem;
+            color: var(--text-light);
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 0.35rem;
+        }
+
+        .deal-card.is-map-focused {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.18), var(--shadow-lg);
+        }
+
+        .tp-hotel-pin {
+            width: 22px;
+            height: 22px;
+            border-radius: 50% 50% 50% 0;
+            transform: rotate(-45deg);
+            background: #1d4ed8;
+            border: 2.5px solid #ffffff;
+            box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .tp-hotel-pin::after {
+            content: "";
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #ffffff;
+        }
+
+        .tp-hotel-pin-selected {
+            width: 30px;
+            height: 30px;
+            border-radius: 50% 50% 50% 0;
+            transform: rotate(-45deg);
+            background: #f97316;
+            border: 3px solid #ffffff;
+            box-shadow: 0 0 0 5px rgba(249, 115, 22, 0.28), 0 6px 16px rgba(234, 88, 12, 0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .tp-hotel-pin-selected::after {
+            content: "";
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #ffffff;
         }
 
         .deal-price-tag {
@@ -177,25 +553,55 @@
             transform: translateY(-1px);
             box-shadow: 0 6px 16px rgba(29, 78, 216, 0.28);
         }
+
+        .hotel-state-box {
+            grid-column: 1 / -1;
+            text-align: center;
+            padding: 2.75rem 1.5rem;
+            background: var(--white);
+            border: 1.5px dashed var(--border-strong);
+            border-radius: 16px;
+            color: var(--text-body);
+        }
+
+        @media (max-width: 980px) {
+            .hotel-search-form {
+                grid-template-columns: 1fr 1fr;
+            }
+            .hotel-discovery-layout.split-map-mode {
+                grid-template-columns: 1fr;
+            }
+            .hotel-map-panel {
+                position: static;
+            }
+            #hotel-leaflet-map {
+                height: 380px;
+            }
+        }
+
+        @media (max-width: 640px) {
+            .hotel-search-form {
+                grid-template-columns: 1fr;
+            }
+            .market-filter-input {
+                min-width: 0;
+                width: 100%;
+            }
+        }
     </style>
 </head>
 <body>
 
-    <nav class="navbar">
-        <a href="index.html" class="logo">
-            <span class="logo-mark" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
-            </span>
-            Trip<span>Planner</span>
+    <nav class="navbar" aria-label="Main navigation">
+        <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
+            <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
         </a>
         <ul class="nav-links">
             <li><a href="index.html">Home</a></li>
             <li><a href="search.html">Destinations</a></li>
-            <li><a href="planner.html">AI Planner</a></li>
             <li><a href="budget.html">Budget</a></li>
             <li><a href="recommendations.html" class="active">Hotels &amp; Flights</a></li>
             <li><a href="map.html">Map</a></li>
-            <li><a href="chatbot.html">AI Chatbot</a></li>
             <li><a href="profile.html">Profile</a></li>
         </ul>
         <div class="nav-auth">
@@ -206,37 +612,129 @@
 
     <header class="market-hero">
         <div class="tp-container">
-            <span class="tp-eyebrow" style="background:rgba(255,255,255,0.16); color:#fdba74;">Verified Partner Deals</span>
-            <h1 style="font-size:clamp(1.9rem, 3.8vw, 2.8rem); margin-bottom:0.5rem;">Member Stays, Flights &amp; Curated Packages</h1>
-            <p style="color:#e2e8f0; max-width:620px; margin:0 auto;">Compare verified member rates and send any stay, route, or package directly into your TripPlanner itinerary.</p>
+            <span class="tp-eyebrow" style="background:rgba(255,255,255,0.16); color:#FFB074;">OpenStreetMap Hotel Discovery · Global Stays &amp; Routes</span>
+            <h1 style="font-size:var(--fs-page-title); color:#ffffff; margin-bottom:0.6rem;">Discover Real Hotels Worldwide</h1>
+            <p style="color:#E2ECF5; max-width:660px; margin:0 auto; font-size:1.02rem;">Search real accommodations mapped on OpenStreetMap, inspect verified locations and details on an interactive map, and visit official hotel websites directly.</p>
         </div>
     </header>
 
     <main class="tp-container marketplace-container">
         <header class="marketplace-toolbar">
             <div class="marketplace-tabs">
-                <button type="button" class="market-tab-btn active" id="tab-hotels" onclick="switchMarketplaceChannel('hotels')">Hotels &amp; Resorts</button>
+                <button type="button" class="market-tab-btn active" id="tab-hotels" onclick="switchMarketplaceChannel('hotels')">Hotels &amp; Stays</button>
                 <button type="button" class="market-tab-btn" id="tab-flights" onclick="switchMarketplaceChannel('flights')">Direct Flights</button>
                 <button type="button" class="market-tab-btn" id="tab-packages" onclick="switchMarketplaceChannel('packages')">Tour Packages</button>
             </div>
-            <input type="text" id="marketplace-filter-input" class="market-filter-input" placeholder="Filter by city, hotel, or airline..." oninput="filterCurrentChannel()">
+            <input type="text" id="marketplace-filter-input" class="market-filter-input" placeholder="Filter by city, airline, or package..." oninput="filterCurrentChannel()" style="display:none;">
         </header>
 
-        <section class="deals-grid-canvas" id="marketplace-cards-viewport"></section>
+        <!-- Real OpenStreetMap + Overpass Hotel Discovery Workspace -->
+        <section id="hotel-discovery-section">
+            <div class="hotel-discovery-panel">
+                <form class="hotel-search-form" id="hotel-search-form" onsubmit="handleHotelSearchSubmit(event)">
+                    <div class="hotel-field">
+                        <label for="hotel-search-input">Destination or City</label>
+                        <input
+                            type="text"
+                            id="hotel-search-input"
+                            class="hotel-input"
+                            placeholder="Search city or destination (e.g. Paris, Kyoto, Bengaluru)..."
+                            autocomplete="off"
+                            required
+                        >
+                        <div id="hotel-autocomplete-dropdown" class="hotel-autocomplete-dropdown" role="listbox" aria-label="Destination suggestions"></div>
+                    </div>
+
+                    <div class="hotel-field">
+                        <label for="hotel-category-select">Accommodation Type</label>
+                        <select id="hotel-category-select" class="hotel-select" onchange="triggerHotelRefetch()">
+                            <option value="hotel" selected>Hotels Only</option>
+                            <option value="all">All Accommodations</option>
+                            <option value="hostel">Hostels</option>
+                            <option value="motel">Motels</option>
+                            <option value="guest_house">Guest Houses</option>
+                            <option value="apartment">Apartments</option>
+                        </select>
+                    </div>
+
+                    <div class="hotel-field">
+                        <label for="hotel-radius-select">Radius</label>
+                        <select id="hotel-radius-select" class="hotel-select" onchange="triggerHotelRefetch()">
+                            <option value="2">2 km</option>
+                            <option value="5" selected>5 km</option>
+                            <option value="10">10 km</option>
+                            <option value="15">15 km</option>
+                        </select>
+                    </div>
+
+                    <button type="submit" id="btn-hotel-search" class="tp-btn tp-btn-accent" style="height:42px; padding:0 1.25rem;">
+                        Search Hotels
+                    </button>
+
+                    <button type="button" id="btn-hotel-use-location" class="tp-btn tp-btn-outline" style="height:42px; padding:0 0.95rem;" onclick="useCurrentLocationForHotels()">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+                        <span id="btn-hotel-loc-label">Near Me</span>
+                    </button>
+                </form>
+
+                <div id="hotel-location-banner" class="tp-banner" role="status" aria-live="polite" style="margin-top:0.85rem; margin-bottom:0;"></div>
+
+                <div class="hotel-quick-row">
+                    <div class="hotel-quick-cities">
+                        <span style="font-size:0.78rem; font-weight:600; color:var(--text-light);">Quick search:</span>
+                        <button type="button" class="hotel-city-chip" onclick="quickSearchHotels('Paris, France')">Paris</button>
+                        <button type="button" class="hotel-city-chip" onclick="quickSearchHotels('Tokyo, Japan')">Tokyo</button>
+                        <button type="button" class="hotel-city-chip" onclick="quickSearchHotels('Kyoto, Japan')">Kyoto</button>
+                        <button type="button" class="hotel-city-chip" onclick="quickSearchHotels('Bengaluru, India')">Bengaluru</button>
+                        <button type="button" class="hotel-city-chip" onclick="quickSearchHotels('London, UK')">London</button>
+                    </div>
+
+                    <div class="hotel-view-controls" role="group" aria-label="Hotel results view mode">
+                        <button type="button" id="btn-hotel-view-grid" class="hotel-view-btn active" onclick="setHotelViewMode('grid')">Grid View</button>
+                        <button type="button" id="btn-hotel-view-split" class="hotel-view-btn" onclick="setHotelViewMode('split')">Split Map View</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="hotel-meta-strip">
+                <div id="hotel-results-summary" style="font-weight:600; color:var(--tp-navy);">Search a destination to discover real OpenStreetMap hotels.</div>
+                <span class="osm-attribution-pill">
+                    Hotel location data &copy;
+                    <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>
+                </span>
+            </div>
+
+            <div class="hotel-discovery-layout" id="hotel-discovery-layout">
+                <section class="deals-grid-canvas" id="hotel-cards-viewport"></section>
+
+                <aside class="hotel-map-panel" aria-label="Hotel locations map">
+                    <div style="padding:0.8rem 1rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+                        <strong style="font-size:0.88rem; color:var(--tp-navy);">Hotel Locations Map</strong>
+                        <button type="button" class="tp-btn-sm" onclick="fitHotelMapBounds()">Fit All Pins</button>
+                    </div>
+                    <div id="hotel-leaflet-map"></div>
+                </aside>
+            </div>
+        </section>
+
+        <!-- Flights & Packages Marketplace Grid -->
+        <section class="deals-grid-canvas" id="marketplace-cards-viewport" style="display:none;"></section>
     </main>
 
     <footer class="tp-footer">
         <div class="tp-container">
             <div class="tp-footer-bottom" style="border-top:none; padding-top:0;">
-                <span>&copy; 2026 TripPlanner 2.0 · Deals Marketplace</span>
+                <span>&copy; 2026 TripPlanner 2.0 · Hotel location data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" style="color:#fdba74; text-decoration:underline;">OpenStreetMap contributors</a></span>
                 <div class="tp-trust-pills">
                     <a href="planner.html" class="tp-trust-pill">AI Planner</a>
+                    <a href="map.html" class="tp-trust-pill">Interactive Map</a>
                     <a href="budget.html" class="tp-trust-pill">Budget Tracker</a>
                 </div>
             </div>
         </div>
     </footer>
 
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
     <script src="js/ui-utils.js"></script>
     <script src="js/recommendations.js"></script>
 </body>

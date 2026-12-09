@@ -1,103 +1,509 @@
-import { NormalizedPlace } from "@/lib/geo/types";
+import { calculateDistanceKm, isValidCoordinate } from "@/lib/geo/coordinates";
+import { findCountryByNameOrAlias, getCountryByCode } from "@/lib/geo/countryDirectory";
+import { NormalizedPlace, PlaceTypeLabel } from "@/lib/geo/types";
+
+export const DEFAULT_PREFERRED_COUNTRY_CODE = "IN";
+
+export interface ParsedAutocompleteQuery {
+  rawQuery: string;
+  placeQuery: string;
+  qualifierTokens: string[];
+  explicitCountryCode: string | null;
+  explicitCountryName: string | null;
+  preferredCountryCode: string | null;
+  worldwide: boolean;
+  scope: "country" | "worldwide" | "default_in";
+}
+
+export interface AutocompleteRankingOptions {
+  countryCode?: string;
+  worldwide?: boolean;
+  defaultCountryCode?: string;
+}
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export function normalizeGeoText(raw?: string | null): string {
+  return (raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isValidAutocompleteCoordinate(lat: unknown, lng: unknown): boolean {
+  if (!isValidCoordinate(lat, lng)) return false;
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+  return !(latNum === 0 && lngNum === 0);
+}
+
 /**
- * Ranks places for autocomplete typeahead:
- * 1. Exact match on complete destination name
- * 2. Prefix match on destination name
- * 3. Word-boundary prefix match in destination name
- * 4. Substring in destination name
- * 5. Matches in city/region/country
- * 
- * Heavily penalizes unrelated substring/fuzzy matches (e.g. "Gokar, Sudan" when user typed "Gokarna").
- * Applies destination prominence (e.g. Gokarna, Karnataka, India over small villages).
+ * Parses an autocomplete query to detect explicit country qualifiers (e.g.
+ * "Goa, Philippines", "Paris, France", "London, United Kingdom", "Tokyo, Japan",
+ * "Mumbai, India") vs. default India-preferred or worldwide mode.
+ */
+export function parseAutocompleteQuery(
+  rawQuery: string,
+  options: AutocompleteRankingOptions = {}
+): ParsedAutocompleteQuery {
+  const cleanedRaw = (rawQuery || "").trim();
+  const worldwide = Boolean(options.worldwide);
+  const defaultCountry = (options.defaultCountryCode || DEFAULT_PREFERRED_COUNTRY_CODE).toUpperCase();
+
+  let explicitCountryCode: string | null = null;
+  let explicitCountryName: string | null = null;
+  let placeQuery = cleanedRaw;
+  let qualifierTokens: string[] = [];
+
+  if (options.countryCode) {
+    const resolved = getCountryByCode(options.countryCode);
+    explicitCountryCode = (resolved?.isoCode || options.countryCode).toUpperCase();
+    explicitCountryName = resolved?.name || explicitCountryCode;
+  }
+
+  const segments = cleanedRaw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length >= 2) {
+    const lastSeg = segments[segments.length - 1];
+    const matchedCountry = findCountryByNameOrAlias(lastSeg);
+    if (matchedCountry) {
+      explicitCountryCode = matchedCountry.isoCode;
+      explicitCountryName = matchedCountry.name;
+      placeQuery = segments[0];
+      qualifierTokens = segments.slice(1, -1).map(normalizeGeoText).filter(Boolean);
+    } else {
+      placeQuery = segments[0];
+      qualifierTokens = segments.slice(1).map(normalizeGeoText).filter(Boolean);
+    }
+  } else if (segments.length === 1) {
+    // Check trailing country name in space-separated queries like "Goa Philippines" or "Paris France"
+    const words = segments[0].split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      for (let tailLen = Math.min(3, words.length - 1); tailLen >= 1; tailLen--) {
+        const tailPhrase = words.slice(words.length - tailLen).join(" ");
+        // Avoid matching short 2-letter words like "in" as India in space-separated text
+        if (tailLen === 1 && tailPhrase.length <= 2) continue;
+        const matched = findCountryByNameOrAlias(tailPhrase);
+        if (matched) {
+          explicitCountryCode = matched.isoCode;
+          explicitCountryName = matched.name;
+          placeQuery = words.slice(0, words.length - tailLen).join(" ").trim();
+          break;
+        }
+      }
+    }
+  }
+
+  let preferredCountryCode: string | null = null;
+  let scope: "country" | "worldwide" | "default_in" = "default_in";
+
+  if (explicitCountryCode) {
+    preferredCountryCode = explicitCountryCode;
+    scope = "country";
+  } else if (worldwide) {
+    preferredCountryCode = null;
+    scope = "worldwide";
+  } else {
+    preferredCountryCode = defaultCountry;
+    scope = "default_in";
+  }
+
+  return {
+    rawQuery: cleanedRaw,
+    placeQuery: placeQuery || cleanedRaw,
+    qualifierTokens,
+    explicitCountryCode,
+    explicitCountryName,
+    preferredCountryCode,
+    worldwide,
+    scope,
+  };
+}
+
+/**
+ * Classifies a normalized place into a clean, consistent autocomplete placeType.
+ */
+export function normalizePlaceType(place: NormalizedPlace): PlaceTypeLabel {
+  if (place.placeType) return place.placeType;
+
+  const fc = (place.featureCode || "").toUpperCase();
+  const sub = (place.subcategory || "").toLowerCase();
+
+  if (place.category === "country" || fc.startsWith("PCL") || sub === "country") {
+    return "country";
+  }
+  if (
+    fc === "ADM1" ||
+    sub === "state" ||
+    sub === "province" ||
+    sub === "place:state"
+  ) {
+    return "state";
+  }
+  if (
+    fc === "ADM2" ||
+    fc === "ADM3" ||
+    place.category === "region" ||
+    sub === "county" ||
+    sub === "region" ||
+    sub === "district" ||
+    sub === "boundary:administrative"
+  ) {
+    return "region";
+  }
+  if (
+    place.category === "city" ||
+    fc === "PPLC" ||
+    fc === "PPLA" ||
+    fc === "PPLA2" ||
+    fc === "PPLA3" ||
+    fc === "PPL" ||
+    sub === "city" ||
+    sub === "town"
+  ) {
+    if (
+      fc === "PPL" &&
+      typeof place.population === "number" &&
+      place.population > 0 &&
+      place.population < 15000
+    ) {
+      return "locality";
+    }
+    return "city";
+  }
+  if (place.category === "locality" || sub.includes("village") || sub.includes("suburb") || sub.includes("hamlet")) {
+    return "locality";
+  }
+  if (
+    ["attraction", "historical", "beach", "nature", "mountain", "waterfall", "religious", "museum", "wildlife", "family"].includes(
+      place.category
+    )
+  ) {
+    return "attraction";
+  }
+  return "place";
+}
+
+function getPlaceRichnessScore(place: NormalizedPlace): number {
+  let score = 0;
+  const pType = normalizePlaceType(place);
+  if (pType === "country") score += 45;
+  else if (pType === "state") score += 42;
+  else if (pType === "city") score += 35;
+  else if (pType === "region") score += 28;
+  else if (pType === "attraction") score += 22;
+
+  if (place.provider === "geoapify") score += 20;
+  if (place.country) score += 10;
+  if (place.countryCode) score += 8;
+  if (place.region) score += 8;
+  if (place.city) score += 6;
+  if (typeof place.population === "number" && place.population > 0) {
+    score += Math.min(40, Math.log10(place.population + 1) * 6);
+  }
+  if (typeof place.importance === "number" && place.importance > 0) {
+    score += place.importance * 25;
+  }
+  return score;
+}
+
+/**
+ * Removes duplicate locations across providers (e.g., Geoapify + Open-Meteo + Photon + ISO directory)
+ * using normalized name + administrative hierarchy + coordinate proximity.
+ */
+export function deduplicateAutocompletePlaces(places: NormalizedPlace[]): NormalizedPlace[] {
+  const unique: NormalizedPlace[] = [];
+
+  for (const candidate of places) {
+    if (!candidate || !candidate.name?.trim()) continue;
+    if (!isValidAutocompleteCoordinate(candidate.latitude, candidate.longitude)) continue;
+
+    const candName = normalizeGeoText(candidate.name);
+    const candCountry = (candidate.countryCode || normalizeGeoText(candidate.country)).toUpperCase();
+    const candRegion = normalizeGeoText(candidate.region);
+    const candType = normalizePlaceType(candidate);
+
+    const existingIdx = unique.findIndex((existing) => {
+      if (existing.placeId && candidate.placeId && existing.placeId === candidate.placeId) {
+        return true;
+      }
+
+      const exName = normalizeGeoText(existing.name);
+      const exCountry = (existing.countryCode || normalizeGeoText(existing.country)).toUpperCase();
+      if (exName !== candName || exCountry !== candCountry) return false;
+
+      const exRegion = normalizeGeoText(existing.region);
+      const exType = normalizePlaceType(existing);
+
+      // Exact same name + country + state/region (or state matched against same state)
+      if (exRegion && candRegion && exRegion === candRegion && exType === candType) {
+        return true;
+      }
+      if ((exType === "state" || candType === "state") && exType === candType) {
+        return true;
+      }
+
+      // Close geographic coordinates for identical name in same country (within 35 km)
+      const distKm = calculateDistanceKm(
+        existing.latitude,
+        existing.longitude,
+        candidate.latitude,
+        candidate.longitude
+      );
+      return distKm <= 35;
+    });
+
+    if (existingIdx === -1) {
+      unique.push({ ...candidate, placeType: candType });
+    } else if (getPlaceRichnessScore(candidate) > getPlaceRichnessScore(unique[existingIdx])) {
+      unique[existingIdx] = { ...candidate, placeType: candType };
+    }
+  }
+
+  return unique;
+}
+
+const NON_DESTINATION_FEATURE_CODES = new Set([
+  "AIRP",
+  "AIRH",
+  "AIRF",
+  "AIRB",
+  "HLL",
+  "HLLS",
+  "MT",
+  "RSTN",
+  "BUSSTP",
+  "PRK",
+  "AMUS",
+  "HTL",
+  "SCH",
+  "HSP",
+  "PPLQ",
+  "PPLX",
+]);
+
+function isConsistentAdministrativePlace(place: NormalizedPlace): boolean {
+  if (!place || !place.name || !place.name.trim()) return false;
+  if (!isValidAutocompleteCoordinate(place.latitude, place.longitude)) return false;
+
+  const pType = normalizePlaceType(place);
+  // Reject non-country results missing country information completely
+  if (pType !== "country" && !place.country?.trim() && !place.countryCode?.trim()) {
+    return false;
+  }
+  // Reject raw ISO codes leaked as country name (e.g., Open-Meteo "NC" with no country name)
+  if (place.country && /^[A-Z]{2}$/.test(place.country.trim()) && !getCountryByCode(place.country.trim())) {
+    return false;
+  }
+  return true;
+}
+
+function getAdministrativeHierarchyScore(place: NormalizedPlace, isExactNameMatch: boolean): number {
+  const pType = normalizePlaceType(place);
+  const fc = (place.featureCode || "").toUpperCase();
+  let score = 0;
+
+  // Feature-code and administrative hierarchy priority
+  if (pType === "country" && isExactNameMatch) {
+    score += 250;
+  } else if (pType === "state") {
+    score += 240;
+  } else if (fc === "PPLC") {
+    // National capital (Paris, London, Tokyo, New Delhi, etc.)
+    score += 245;
+  } else if (fc === "PPLA") {
+    // First-order administrative capital (Mumbai, Bengaluru, Panaji, etc.)
+    score += 185;
+  } else if (fc === "PPLA2" || fc === "PPLA3") {
+    score += 125;
+  } else if (pType === "city") {
+    score += 90;
+  } else if (pType === "region") {
+    score += 110;
+  } else if (pType === "attraction") {
+    score += 45;
+  } else if (pType === "locality") {
+    score -= 40;
+  }
+
+  // Real geographic prominence via population (logarithmic scale — no hardcoded city lists!)
+  if (typeof place.population === "number" && Number.isFinite(place.population) && place.population > 0) {
+    score += Math.log10(place.population + 1) * 52;
+    if (place.population < 5000 && pType !== "state" && pType !== "country") {
+      score -= 90;
+    }
+  } else if (fc === "PPL" || pType === "locality") {
+    // Unknown/zero-population minor settlement (e.g., Goa village in Rajasthan or Goa, Botswana)
+    score -= 110;
+  }
+
+  // Geoapify / Nominatim importance score when available (0..1)
+  if (typeof place.importance === "number" && Number.isFinite(place.importance) && place.importance > 0) {
+    score += Math.min(1, place.importance) * 230;
+  }
+
+  // Penalize non-destination infrastructure (e.g., Tokyo Heliport, Tokyo Hill)
+  if (fc && NON_DESTINATION_FEATURE_CODES.has(fc)) {
+    score -= 220;
+  }
+
+  return score;
+}
+
+/**
+ * Ranks and filters autocomplete destinations using:
+ * 1. Explicit country parsing & enforcement ("Goa, Philippines", "Paris, France")
+ * 2. Default India preference when no country is specified (unless worldwide=true)
+ * 3. Exact & prefix normalized name matching
+ * 4. Administrative hierarchy (Country / State / Capital / City / Locality) & real population/importance prominence
+ * 5. Deduplication and strict coordinate/metadata validation
  */
 export function rankAutocompletePlaces(
   places: NormalizedPlace[],
-  query: string
+  query: string,
+  options: AutocompleteRankingOptions = {}
 ): NormalizedPlace[] {
-  const q = query.trim().toLowerCase();
-  if (!q || places.length === 0) return places;
+  const parsed = parseAutocompleteQuery(query, options);
+  const qNorm = normalizeGeoText(parsed.placeQuery);
+  const rawNorm = normalizeGeoText(parsed.rawQuery);
+  if (!qNorm || places.length === 0) return [];
 
-  const scored = places.map((place) => {
-    const name = (place.name || "").trim().toLowerCase();
-    const region = (place.region || "").trim().toLowerCase();
-    const country = (place.country || "").trim().toLowerCase();
-    const city = (place.city || "").trim().toLowerCase();
-    const address = (place.formattedAddress || "").trim().toLowerCase();
+  const validAndUnique = deduplicateAutocompletePlaces(
+    places.filter(isConsistentAdministrativePlace)
+  );
+  if (validAndUnique.length === 0) return [];
+
+  const scored = validAndUnique.map((place) => {
+    const nameNorm = normalizeGeoText(place.name);
+    const regionNorm = normalizeGeoText(place.region);
+    const countryNorm = normalizeGeoText(place.country);
+    const cityNorm = normalizeGeoText(place.city);
+    const addressNorm = normalizeGeoText(place.formattedAddress);
+    const placeCc = (place.countryCode || "").toUpperCase();
+    const pType = normalizePlaceType(place);
 
     let score = 0;
+    let isExactName = false;
 
-    // 1. Exact match on complete destination name
-    if (name === q) {
+    // 1. Primary text match against normalized place query
+    if (nameNorm === qNorm) {
       score += 1000;
-      // Prominent travel destination priority
-      if (q === "gokarna") {
-        if (region.includes("karnataka")) score += 250; // Gokarna, Karnataka, India is the world-renowned hub
-        else if (country.includes("india")) score += 50;
+      isExactName = true;
+      // Slight tie-breaker for exact accent/diacritic match (e.g. "Goa" over "Goá")
+      if (place.name.trim().toLowerCase() === parsed.placeQuery.trim().toLowerCase()) {
+        score += 25;
       }
-      if (q === "paris" && (country.includes("france") || place.countryCode === "FR")) score += 200;
-      if (q === "kyoto" && (country.includes("japan") || place.countryCode === "JP")) score += 200;
-      if (q === "tokyo" && (country.includes("japan") || place.countryCode === "JP")) score += 200;
-      if (q === "goa" && (country.includes("india") || place.countryCode === "IN")) score += 200;
-      if (
-        (q === "new york" || q === "nyc") &&
-        (country.includes("united states") || place.countryCode === "US")
-      ) {
-        score += 200;
-      }
-
-      // Cities, beaches, and tourist attractions preferred over administrative divisions
-      if (place.category === "city" || place.category === "attraction" || place.category === "beach") {
-        score += 50;
-      }
-    }
-    // 2. Starts with query (prefix match)
-    else if (name.startsWith(q)) {
-      score += 600 - (name.length - q.length) * 4;
-      // Gokarna-area destinations (Gokarna Beach, Gokarna Road, etc.)
-      if (q === "gokarna" && region.includes("karnataka")) {
-        score += 180;
-      }
-      if (place.category === "beach" || place.category === "attraction" || place.category === "city") {
-        score += 40;
-      }
-    }
-    // 3. Word starts with query (e.g. "Temple" in "Golden Temple")
-    else if (new RegExp(`(^|\\s)${escapeRegExp(q)}`, "i").test(name)) {
-      score += 400;
-    }
-    // 4. Word boundary inside name
-    else if (new RegExp(`\\b${escapeRegExp(q)}`, "i").test(name)) {
-      score += 300;
-    }
-    // 5. Query contained in destination name
-    else if (name.includes(q)) {
-      score += 200;
-    }
-    // 6. Name matches query prefix or contains query words
-    else if (q.split(/\s+/).every((word) => name.includes(word) || address.includes(word))) {
-      score += 150;
-    }
-    // 7. Match in city, region, or formattedAddress
-    else if (city.includes(q) || region.includes(q) || address.includes(q)) {
-      score += 80;
+    } else if (pType === "state" && regionNorm === qNorm) {
+      score += 960;
+      isExactName = true;
+    } else if (nameNorm.startsWith(qNorm)) {
+      score += 640 - Math.min(180, (nameNorm.length - qNorm.length) * 6);
+    } else if (new RegExp(`(^|\\s)${escapeRegExp(qNorm)}`, "i").test(nameNorm)) {
+      score += 420;
+    } else if (new RegExp(`\\b${escapeRegExp(qNorm)}`, "i").test(nameNorm)) {
+      score += 310;
+    } else if (nameNorm.includes(qNorm)) {
+      score += 210;
+    } else if (
+      regionNorm === qNorm &&
+      (pType === "city" || pType === "locality")
+    ) {
+      // Major cities inside a searched state (e.g. Panaji / Margao inside Goa, India)
+      score += 560;
+    } else if (
+      qNorm.split(" ").length > 1 &&
+      qNorm.split(" ").every((w) => nameNorm.includes(w) || addressNorm.includes(w))
+    ) {
+      score += 180;
+    } else if (cityNorm.includes(qNorm) || regionNorm.includes(qNorm) || addressNorm.includes(qNorm)) {
+      score += 100;
+    } else {
+      // Unrelated fuzzy/phonetic result (e.g., "Genoa" for "Goa" or "Tonggoch'ado-ri" for "Tokyo")
+      score -= 650;
     }
 
-    // Heavy penalty for shorter unrelated words (e.g., "Gokar, Sudan" when user typed "Gokarna")
-    // When the query is longer than the name and the name does NOT contain the query
-    if (q.length > name.length && !name.includes(q)) {
+    // Penalize unrelated shorter names that don't contain the query
+    if (qNorm.length > nameNorm.length && !nameNorm.includes(qNorm) && !regionNorm.includes(qNorm)) {
       score -= 700;
     }
 
-    return { place, score };
+    // 2. Additional qualifier tokens (e.g. state in "Panaji, Goa, India")
+    if (parsed.qualifierTokens.length > 0) {
+      for (const tok of parsed.qualifierTokens) {
+        if (regionNorm.includes(tok) || cityNorm.includes(tok) || addressNorm.includes(tok)) {
+          score += 240;
+        } else {
+          score -= 180;
+        }
+      }
+    }
+
+    // 3. Administrative hierarchy & real geographic prominence
+    score += getAdministrativeHierarchyScore(place, isExactName);
+
+    // 4. Country enforcement vs default India preference vs worldwide mode
+    if (parsed.explicitCountryCode) {
+      if (placeCc === parsed.explicitCountryCode || (parsed.explicitCountryName && countryNorm === normalizeGeoText(parsed.explicitCountryName))) {
+        score += 650;
+      } else {
+        score -= 950;
+      }
+    } else if (!parsed.worldwide && parsed.preferredCountryCode) {
+      if (placeCc === parsed.preferredCountryCode) {
+        // Prefer India for ambiguous searches without overriding world capitals with massive prominence
+        // when no major Indian city/state matches.
+        if (pType === "state" || pType === "country") {
+          score += 340;
+        } else if (
+          (typeof place.population === "number" && place.population >= 15000) ||
+          place.featureCode === "PPLC" ||
+          place.featureCode === "PPLA" ||
+          place.featureCode === "PPLA2"
+        ) {
+          score += 260;
+        } else {
+          // Small Indian village/hamlet gets only a modest preference so it never beats a state or major hub
+          score += 60;
+        }
+      }
+    }
+
+    // Also reward exact full-query match on formattedAddress
+    if (rawNorm && addressNorm === rawNorm) {
+      score += 80;
+    }
+
+    return {
+      place: {
+        ...place,
+        placeType: pType,
+        country: place.country || getCountryByCode(placeCc)?.name || placeCc,
+      },
+      score,
+      matchesExplicitCountry: Boolean(
+        parsed.explicitCountryCode &&
+          (placeCc === parsed.explicitCountryCode ||
+            (parsed.explicitCountryName && countryNorm === normalizeGeoText(parsed.explicitCountryName)))
+      ),
+    };
   });
 
-  return scored
-    .filter((s) => s.score > -200)
-    .sort((a, b) => b.score - a.score)
-    .map((s) => s.place);
+  // If the user explicitly asked for a country (e.g., "Goa, Philippines"), filter strictly to that country when matches exist
+  let filtered = scored.filter((s) => s.score > 0);
+  if (parsed.explicitCountryCode) {
+    const inRequestedCountry = filtered.filter((s) => s.matchesExplicitCountry);
+    if (inRequestedCountry.length > 0) {
+      filtered = inRequestedCountry;
+    }
+  }
+
+  return filtered.sort((a, b) => b.score - a.score).map((s) => s.place);
 }

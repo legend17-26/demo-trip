@@ -107,6 +107,12 @@ async function handleBudgetTripChange(tripId) {
 function handleBudgetCurrencyChange(newCurrency) {
     activeBudgetCurrency = (newCurrency || 'USD').toUpperCase();
     syncCurrencyLabels(activeBudgetCurrency);
+    if (typeof calculateFinancials === 'function') {
+        calculateFinancials();
+    }
+    if (typeof renderExpensesList === 'function') {
+        renderExpensesList();
+    }
 }
 
 function syncCurrencyLabels(currency) {

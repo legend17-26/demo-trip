@@ -6,423 +6,54 @@
     <title>TripPlanner — AI-Powered Global Travel Planning &amp; Curated Holidays</title>
     <link rel="stylesheet" href="css/style.css">
     <style>
-        /* Hero Section & Animated Travel Background Slideshow */
+        /* Hero Layout Overrides (Core Slideshow & Autocomplete Styles Live in css/style.css) */
         .tp-hero {
             position: relative;
-            margin-top: var(--nav-height);
-            min-height: clamp(540px, 78vh, 690px);
+            margin-top: 0;
+            min-height: clamp(520px, 78vh, 680px);
             display: flex;
             align-items: center;
-            padding: 3.5rem 0 5rem;
-            background-color: #0b2545;
+            justify-content: center;
+            padding: calc(82px + 3rem) 0 4.75rem;
+            background-color: var(--tp-navy);
             color: var(--white);
             overflow-x: clip;
             overflow-y: visible;
         }
 
-        .tp-hero-slideshow {
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            z-index: 0;
-            pointer-events: none;
-        }
-
-        .tp-hero-slide {
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            opacity: 0;
-            visibility: hidden;
-            transform: translate3d(100%, 0, 0);
-            transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.25s ease, visibility 1.25s;
-            will-change: transform, opacity;
-        }
-
-        .tp-hero-slide.is-active {
-            opacity: 1;
-            visibility: visible;
-            transform: translate3d(0, 0, 0);
-            z-index: 2;
-        }
-
-        .tp-hero-slide.is-leaving-left {
-            opacity: 0;
-            visibility: visible;
-            transform: translate3d(-100%, 0, 0);
-            z-index: 1;
-            transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.25s ease;
-        }
-
-        .tp-hero-slide.is-leaving-right {
-            opacity: 0;
-            visibility: visible;
-            transform: translate3d(100%, 0, 0);
-            z-index: 1;
-            transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.25s ease;
-        }
-
-        /* Subtle Ken Burns Zoom & Pan Effect */
-        .tp-hero-slide-bg {
-            position: absolute;
-            inset: -4%;
-            width: 108%;
-            height: 108%;
-            background-size: cover;
-            background-position: center center;
-            background-repeat: no-repeat;
-            transform: scale(1.0) translate3d(0, 0, 0);
-            transition: transform 6.5s cubic-bezier(0.25, 0.1, 0.25, 1);
-            will-change: transform;
-        }
-
-        .tp-hero-slide.is-active .tp-hero-slide-bg {
-            transform: scale(1.08) translate3d(-1%, -1%, 0);
-        }
-        .tp-hero-slide[data-index="1"].is-active .tp-hero-slide-bg {
-            transform: scale(1.08) translate3d(1%, -1%, 0);
-        }
-        .tp-hero-slide[data-index="2"].is-active .tp-hero-slide-bg {
-            transform: scale(1.08) translate3d(-1%, 1%, 0);
-        }
-        .tp-hero-slide[data-index="3"].is-active .tp-hero-slide-bg {
-            transform: scale(1.08) translate3d(1%, 1%, 0);
-        }
-        .tp-hero-slide[data-index="4"].is-active .tp-hero-slide-bg {
-            transform: scale(1.08) translate3d(-1.5%, 0.5%, 0);
-        }
-        .tp-hero-slide[data-index="5"].is-active .tp-hero-slide-bg {
-            transform: scale(1.08) translate3d(0.5%, -1.5%, 0);
-        }
-
-        /* Sophisticated Dark Tint Overlay for High Contrast Readability */
-        .tp-hero-overlay {
-            position: absolute;
-            inset: 0;
-            z-index: 1;
-            pointer-events: none;
-            background: linear-gradient(
-                135deg,
-                rgba(11, 37, 69, 0.76) 0%,
-                rgba(15, 23, 42, 0.65) 50%,
-                rgba(13, 148, 136, 0.50) 100%
-            );
-        }
-
-        /* Subtle Slideshow Indicator Dots */
-        .tp-hero-indicators {
-            position: absolute;
-            bottom: 1.25rem;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 10;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 14px;
-            background: rgba(11, 37, 69, 0.45);
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            border-radius: 999px;
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-        }
-
-        .tp-hero-dot {
-            width: 24px;
-            height: 5px;
-            padding: 0;
-            border-radius: 999px;
-            background: rgba(255, 255, 255, 0.35);
-            border: none;
-            cursor: pointer;
-            transition: all 0.35s ease;
-            outline: none;
-        }
-
-        .tp-hero-dot:hover {
-            background: rgba(255, 255, 255, 0.7);
-        }
-
-        .tp-hero-dot.is-active {
-            width: 42px;
-            background: #fdba74;
-            box-shadow: 0 0 10px rgba(253, 186, 116, 0.5);
-        }
-
-        /* Accessibility: Reduced Motion Support */
-        @media (prefers-reduced-motion: reduce) {
-            .tp-hero-slide {
-                transform: none !important;
-                transition: opacity 0.8s ease, visibility 0.8s !important;
-            }
-            .tp-hero-slide.is-leaving-left,
-            .tp-hero-slide.is-leaving-right {
-                transform: none !important;
-            }
-            .tp-hero-slide-bg {
-                transform: none !important;
-                transition: none !important;
-            }
-            .tp-hero-slide.is-active .tp-hero-slide-bg {
-                transform: none !important;
-            }
-        }
-
         .tp-hero-inner {
             position: relative;
             z-index: 2;
-            max-width: 960px;
+            max-width: 840px;
             margin: 0 auto;
             text-align: center;
         }
 
-        .tp-hero-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-            background: rgba(255, 255, 255, 0.14);
-            border: 1px solid rgba(255, 255, 255, 0.25);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-            padding: 0.4rem 1rem;
-            border-radius: 999px;
-            font-size: 0.82rem;
-            font-weight: 600;
-            color: #f8fafc;
-            margin-bottom: 1.25rem;
-        }
-
         .tp-hero h1 {
-            font-size: clamp(2.15rem, 5vw, 3.65rem);
+            font-family: var(--font-heading);
+            font-size: var(--fs-hero);
             font-weight: 800;
-            line-height: 1.1;
-            margin-bottom: 1rem;
+            line-height: 1.12;
+            letter-spacing: -0.03em;
+            max-width: 800px;
+            margin: 0 auto 1.35rem;
             color: var(--white);
-            text-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
+            text-shadow: 0 4px 24px rgba(16, 42, 67, 0.35);
+            text-wrap: balance;
         }
 
         .tp-hero h1 span {
-            color: #fdba74;
+            color: #FF9447;
         }
 
         .tp-hero-subtitle {
-            font-size: clamp(1rem, 1.8vw, 1.18rem);
-            color: #e2e8f0;
-            max-width: 680px;
-            margin: 0 auto 2rem;
-            font-weight: 400;
-        }
-
-        /* Clean Single-Field Hero Search Bar */
-        .tp-hero-search-wrapper {
-            position: relative;
-            max-width: 860px;
+            font-size: clamp(1.02rem, 1.45vw, 1.16rem);
+            line-height: 1.66;
+            color: rgba(245, 248, 252, 0.9);
+            max-width: 620px;
             margin: 0 auto;
-            width: 100%;
-            z-index: 50;
-        }
-
-        .tp-search-dock {
-            background: rgba(255, 255, 255, 0.98);
-            border-radius: 20px;
-            padding: 0.65rem 0.75rem 0.65rem 0.95rem;
-            box-shadow: 0 24px 60px rgba(11, 37, 69, 0.35);
-            border: 1px solid rgba(255, 255, 255, 0.5);
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            width: 100%;
-        }
-
-        .tp-dock-field {
-            flex: 1;
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            padding: 0.75rem 1.15rem;
-            border-radius: 14px;
-            background: #f8fafc;
-            border: 1.5px solid var(--border);
-            transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
-            min-width: 0;
-            color: var(--primary);
-        }
-
-        .tp-dock-field:focus-within {
-            border-color: var(--primary);
-            background: var(--white);
-            box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.15);
-        }
-
-        .tp-dock-field input {
-            flex: 1;
-            border: none;
-            outline: none;
-            background: transparent;
-            font-family: inherit;
-            font-size: 1.05rem;
-            font-weight: 500;
-            color: var(--text-dark);
-            min-width: 0;
-        }
-
-        .tp-dock-field input::placeholder {
-            color: #94a3b8;
             font-weight: 400;
-        }
-
-        .btn-hero-search {
-            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
-            color: var(--white);
-            border: none;
-            border-radius: 14px;
-            padding: 0.95rem 2.2rem;
-            font-family: inherit;
-            font-size: 1.02rem;
-            font-weight: 700;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.55rem;
-            box-shadow: 0 10px 24px rgba(249, 115, 22, 0.35);
-            transition: var(--transition-smooth);
-            white-space: nowrap;
-            flex-shrink: 0;
-        }
-
-        .btn-hero-search:hover {
-            transform: translateY(-2px) scale(1.02);
-            box-shadow: 0 14px 32px rgba(249, 115, 22, 0.48);
-        }
-
-        .btn-hero-search:active {
-            transform: translateY(0) scale(0.99);
-        }
-
-        /* Hero Destination Autocomplete Dropdown */
-        .hero-autocomplete-dropdown {
-            position: absolute;
-            top: calc(100% + 8px);
-            left: 0;
-            right: 0;
-            background: #ffffff;
-            border-radius: 16px;
-            box-shadow: 0 20px 50px rgba(11, 37, 69, 0.28);
-            border: 1px solid var(--border);
-            max-height: 340px;
-            overflow-y: auto;
-            z-index: 1000;
-            text-align: left;
-            padding: 0.35rem 0;
-        }
-
-        @keyframes tp-spin {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
-        }
-
-        .tp-suggest-spinner {
-            animation: tp-spin 0.75s linear infinite;
-            color: var(--primary);
-            flex-shrink: 0;
-        }
-
-        .tp-suggest-status {
-            display: flex;
-            align-items: center;
-            gap: 0.65rem;
-            padding: 0.95rem 1.25rem;
-            font-size: 0.9rem;
-            color: #64748b;
-        }
-
-        .tp-suggest-status strong {
-            color: var(--tp-navy);
-        }
-
-        .tp-suggest-status.tp-suggest-error {
-            color: #ef4444;
-        }
-
-        .tp-suggest-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 0.85rem;
-            padding: 0.75rem 1.15rem;
-            cursor: pointer;
-            border-bottom: 1px solid #f1f5f9;
-            transition: background-color 0.15s ease;
-        }
-
-        .tp-suggest-row:last-child {
-            border-bottom: none;
-        }
-
-        .tp-suggest-row:hover,
-        .tp-suggest-row.is-highlighted {
-            background-color: #f1f5f9;
-        }
-
-        .tp-suggest-left {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            min-width: 0;
-            flex: 1;
-        }
-
-        .tp-suggest-icon {
-            width: 32px;
-            height: 32px;
-            border-radius: 8px;
-            background: rgba(14, 165, 233, 0.1);
-            color: var(--primary);
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-        }
-
-        .tp-suggest-info {
-            display: flex;
-            flex-direction: column;
-            min-width: 0;
-            text-align: left;
-        }
-
-        .tp-suggest-title {
-            font-size: 0.95rem;
-            font-weight: 600;
-            color: var(--tp-navy);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .tp-suggest-sub {
-            font-size: 0.78rem;
-            color: #64748b;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            margin-top: 1px;
-        }
-
-        .tp-suggest-tag {
-            font-size: 0.72rem;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            background: #f1f5f9;
-            color: #475569;
-            padding: 0.25rem 0.55rem;
-            border-radius: 999px;
-            flex-shrink: 0;
+            text-wrap: pretty;
         }
 
         /* Featured Destinations Mosaic & Cards */
@@ -612,7 +243,7 @@
 
         /* Deals & Map Split Banner */
         .tp-deals-banner {
-            background: linear-gradient(125deg, var(--tp-navy) 0%, #1e3a8a 60%, #0d9488 100%);
+            background: linear-gradient(125deg, var(--tp-navy) 0%, var(--tp-navy-soft) 100%);
             border-radius: var(--radius-xl);
             padding: clamp(2rem, 4vw, 3.25rem);
             color: var(--white);
@@ -624,11 +255,10 @@
         }
 
         .tp-deal-mini-box {
-            background: rgba(255, 255, 255, 0.12);
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            backdrop-filter: blur(10px);
-            border-radius: 16px;
-            padding: 1.25rem;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: var(--radius-lg);
+            padding: 1.35rem;
         }
 
         /* Testimonials */
@@ -669,30 +299,12 @@
         }
 
         @media (max-width: 640px) {
-            .tp-hero-search-wrapper {
-                padding: 0 0.25rem;
+            .tp-hero {
+                min-height: clamp(460px, 70vh, 560px);
+                padding: calc(68px + 2.5rem) 0 4rem;
             }
-            .tp-search-dock {
-                flex-direction: column;
-                gap: 0.65rem;
-                padding: 0.65rem;
-                border-radius: 16px;
-            }
-            .tp-dock-field {
-                width: 100%;
-                padding: 0.75rem 0.95rem;
-            }
-            .tp-dock-field input {
-                font-size: 0.98rem;
-            }
-            .btn-hero-search {
-                width: 100%;
-                padding: 0.9rem 1.25rem;
-                border-radius: 12px;
-            }
-            .hero-autocomplete-dropdown {
-                top: calc(100% + 4px);
-                border-radius: 12px;
+            .tp-hero h1 {
+                margin-bottom: 1rem;
             }
             .tp-featured-grid {
                 grid-template-columns: 1fr;
@@ -706,34 +318,58 @@
 </head>
 <body>
 
-    <!-- Sticky Commercial Navigation Bar -->
-    <nav class="navbar">
-        <a href="index.html" class="logo">
-            <span class="logo-mark" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
-            </span>
-            Trip<span>Planner</span>
-        </a>
-
-        <ul class="nav-links">
-            <li><a href="index.html" class="active">Home</a></li>
-            <li><a href="search.html">Destinations</a></li>
-            <li><a href="planner.html">AI Planner</a></li>
-            <li><a href="budget.html">Budget</a></li>
-            <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
-            <li><a href="map.html">Map</a></li>
-            <li><a href="chatbot.html">AI Chatbot</a></li>
-            <li><a href="profile.html">Profile</a></li>
-        </ul>
-
-        <div class="nav-auth">
-            <a href="login.html" class="btn-login">Login</a>
-            <a href="login.html?signup=true" class="btn-signup">Sign Up Free</a>
-        </div>
-    </nav>
-
-    <!-- Full-Width Travel Hero Section with Animated Slideshow -->
+    <!-- Full-Width Travel Hero Section with Integrated Transparent Non-Sticky Navbar -->
     <header class="tp-hero" id="tp-hero-section">
+        <nav class="navbar navbar-transparent" id="main-navbar" aria-label="Main navigation">
+            <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
+                <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
+            </a>
+
+            <ul class="nav-links">
+                <li><a href="index.html" class="active">Home</a></li>
+                <li><a href="search.html">Destinations</a></li>
+                <li><a href="budget.html">Budget</a></li>
+                <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
+                <li><a href="map.html">Map</a></li>
+                <li><a href="profile.html">Profile</a></li>
+            </ul>
+
+            <!-- Compact Destination Search Bar (Reusing Existing Search & Autocomplete Logic) -->
+            <div class="nav-search-wrapper" id="nav-search-wrapper">
+                <form class="nav-search-form" id="hero-search-form" onsubmit="event.preventDefault(); handleSearch();">
+                    <span class="nav-search-icon" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    </span>
+                    <input
+                        type="text"
+                        id="destination-search"
+                        class="nav-search-input"
+                        placeholder="Search destinations..."
+                        autocomplete="off"
+                        aria-label="Search destinations"
+                    >
+                    <button type="submit" id="btn-hero-search" class="nav-search-submit" aria-label="Search destination" title="Search">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                    </button>
+                </form>
+                <div id="hero-search-suggestions" class="hero-autocomplete-dropdown nav-autocomplete-dropdown" style="display: none;" role="listbox" aria-label="Destination suggestions"></div>
+            </div>
+
+            <div class="nav-actions">
+                <div class="nav-auth">
+                    <a href="login.html" class="btn-login">Login</a>
+                    <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+                </div>
+                <button type="button" class="nav-mobile-search-btn" id="nav-mobile-search-btn" aria-label="Open destination search" aria-expanded="false">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                </button>
+                <button type="button" class="nav-mobile-toggle" id="nav-mobile-toggle" aria-label="Toggle navigation menu" aria-expanded="false">
+                    <svg class="icon-menu" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+                    <svg class="icon-close" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display: none;"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+        </nav>
+
         <!-- Background Slideshow Track -->
         <div class="tp-hero-slideshow" id="hero-slideshow" aria-hidden="true">
             <div class="tp-hero-slide is-active" data-index="0">
@@ -756,37 +392,12 @@
             </div>
         </div>
 
-        <!-- Tint Overlay for High Contrast Text Readability -->
+        <!-- Balanced Cinematic Overlay for Crisp Readability -->
         <div class="tp-hero-overlay" aria-hidden="true"></div>
 
         <div class="tp-container tp-hero-inner">
-            <div class="tp-hero-badge">
-                <span class="tp-pulse-dot" aria-hidden="true"></span>
-                Curated Tour Storytelling + Smart Daily Planning
-            </div>
             <h1>Design <span>Extraordinary Journeys</span> Without the Chaos</h1>
             <p class="tp-hero-subtitle">Discover iconic cities, generate structured day-by-day itineraries, lock hotel &amp; flight savings, and track every rupee or dollar in real time.</p>
-
-            <!-- Clean Single-Field Search -->
-            <div class="tp-hero-search-wrapper">
-                <form class="tp-search-dock" id="hero-search-form" onsubmit="event.preventDefault(); handleSearch();">
-                    <div class="tp-dock-field">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                        <input
-                            type="text"
-                            id="destination-search"
-                            placeholder="Where do you want to go?"
-                            autocomplete="off"
-                            aria-label="Destination"
-                        >
-                    </div>
-                    <button type="submit" id="btn-hero-search" class="btn-hero-search" aria-label="Search destination">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        Search
-                    </button>
-                </form>
-                <div id="hero-search-suggestions" class="hero-autocomplete-dropdown" style="display: none;" role="listbox" aria-label="Destination suggestions"></div>
-            </div>
         </div>
 
         <!-- Subtle Slideshow Indicators -->
@@ -814,11 +425,11 @@
 
             <div class="tp-featured-grid">
                 <article class="tp-dest-photo-card is-large">
-                    <img src="https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1000&q=80" alt="Kyoto pagoda in autumn">
+                    <img src="https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1000&q=80" alt="Kyoto pagoda in autumn" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                     <div class="tp-dest-overlay">
                         <span class="tp-dest-tag">Editor's Pick · Asia</span>
-                        <h3 style="font-size:1.5rem; margin-bottom:0.35rem;">Kyoto &amp; Tokyo Trail, Japan</h3>
-                        <p style="font-size:0.9rem; color:#e2e8f0; margin-bottom:1rem;">Ancient shrine mornings, bullet rail hops, and lantern-lit food alleys.</p>
+                        <h3 style="font-size:1.5rem; margin-bottom:0.35rem; color:#ffffff;">Kyoto &amp; Tokyo Trail, Japan</h3>
+                        <p style="font-size:0.94rem; color:#e2e8f0; margin-bottom:1rem;">Ancient shrine mornings, bullet rail hops, and lantern-lit food alleys.</p>
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem;">
                             <span style="font-weight:700; color:#fdba74;">Est. $1,350 · 7 Days</span>
                             <a href="planner.html?dest=Kyoto%2C%20Japan" class="tp-btn-sm tp-btn-primary">Plan This Trip →</a>
@@ -827,21 +438,21 @@
                 </article>
 
                 <article class="tp-dest-photo-card">
-                    <img src="https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=800&q=80" alt="Taj Mahal in Agra, India">
+                    <img src="https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=800&q=80" alt="Taj Mahal in Agra, India" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                     <div class="tp-dest-overlay">
                         <span class="tp-dest-tag">Heritage</span>
-                        <h3 style="font-size:1.25rem; margin-bottom:0.35rem;">Agra, India</h3>
-                        <p style="font-size:0.86rem; color:#e2e8f0; margin-bottom:0.85rem;">Sunrise marble monuments and Mughal palaces.</p>
+                        <h3 style="font-size:1.25rem; margin-bottom:0.35rem; color:#ffffff;">Agra, India</h3>
+                        <p style="font-size:0.9rem; color:#e2e8f0; margin-bottom:0.85rem;">Sunrise marble monuments and Mughal palaces.</p>
                         <a href="planner.html?dest=Agra%2C%20India" class="tp-btn-sm tp-btn-primary">Start Planning →</a>
                     </div>
                 </article>
 
                 <article class="tp-dest-photo-card">
-                    <img src="https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=800&q=80" alt="Eiffel Tower in Paris, France">
+                    <img src="https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=800&q=80" alt="Eiffel Tower in Paris, France" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                     <div class="tp-dest-overlay">
                         <span class="tp-dest-tag">Romance &amp; Art</span>
-                        <h3 style="font-size:1.25rem; margin-bottom:0.35rem;">Paris, France</h3>
-                        <p style="font-size:0.86rem; color:#e2e8f0; margin-bottom:0.85rem;">Seine cafés, museum passes, and Left Bank walks.</p>
+                        <h3 style="font-size:1.25rem; margin-bottom:0.35rem; color:#ffffff;">Paris, France</h3>
+                        <p style="font-size:0.9rem; color:#e2e8f0; margin-bottom:0.85rem;">Seine cafés, museum passes, and Left Bank walks.</p>
                         <a href="planner.html?dest=Paris%2C%20France" class="tp-btn-sm tp-btn-primary">Start Planning →</a>
                     </div>
                 </article>
@@ -864,15 +475,15 @@
             <div class="destination-grid">
                 <article class="card">
                     <div class="card-img-wrap">
-                        <img src="https://images.unsplash.com/photo-1512453979798-5ea266f8880c?auto=format&fit=crop&w=800&q=80" alt="Dubai skyline" class="card-img">
+                        <img src="https://images.unsplash.com/photo-1512453979798-5ea266f8880c?auto=format&fit=crop&w=800&q=80" alt="Dubai skyline" class="card-img" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                     </div>
                     <div class="card-body">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
                             <span class="tp-badge tp-badge-active">Middle East · DXB</span>
-                            <span style="font-size:0.82rem; font-weight:700; color:var(--gold);">★ 4.9</span>
+                            <span style="font-size:0.86rem; font-weight:700; color:var(--gold);">★ 4.9</span>
                         </div>
                         <h3 class="card-title">Dubai, UAE</h3>
-                        <p style="font-size:0.9rem; color:var(--text-light);">Skyline observation decks, marina yachts, desert safaris, and luxury dining.</p>
+                        <p style="font-size:0.94rem; color:var(--text-light);">Skyline observation decks, marina yachts, desert safaris, and luxury dining.</p>
                         <div style="margin-top:auto; padding-top:1.1rem; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
                             <span class="card-price">From $899</span>
                             <a href="planner.html?dest=Dubai%2C%20UAE" class="tp-btn-sm tp-btn-primary">Plan Trip →</a>
@@ -882,15 +493,15 @@
 
                 <article class="card">
                     <div class="card-img-wrap">
-                        <img src="https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=800&q=80" alt="Bali rice terraces" class="card-img">
+                        <img src="https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=800&q=80" alt="Bali rice terraces" class="card-img" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                     </div>
                     <div class="card-body">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
                             <span class="tp-badge tp-badge-completed">Tropical · DPS</span>
-                            <span style="font-size:0.82rem; font-weight:700; color:var(--gold);">★ 4.8</span>
+                            <span style="font-size:0.86rem; font-weight:700; color:var(--gold);">★ 4.8</span>
                         </div>
                         <h3 class="card-title">Bali, Indonesia</h3>
-                        <p style="font-size:0.9rem; color:var(--text-light);">Ubud jungle villas, sunset cliff temples, and crystal surf beaches.</p>
+                        <p style="font-size:0.94rem; color:var(--text-light);">Ubud jungle villas, sunset cliff temples, and crystal surf beaches.</p>
                         <div style="margin-top:auto; padding-top:1.1rem; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
                             <span class="card-price">From $640</span>
                             <a href="planner.html?dest=Bali%2C%20Indonesia" class="tp-btn-sm tp-btn-primary">Plan Trip →</a>
@@ -900,15 +511,15 @@
 
                 <article class="card">
                     <div class="card-img-wrap">
-                        <img src="https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=800&q=80" alt="Barcelona architecture" class="card-img">
+                        <img src="https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=800&q=80" alt="Barcelona architecture" class="card-img" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                     </div>
                     <div class="card-body">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
                             <span class="tp-badge tp-badge-active">Europe · BCN</span>
-                            <span style="font-size:0.82rem; font-weight:700; color:var(--gold);">★ 4.8</span>
+                            <span style="font-size:0.86rem; font-weight:700; color:var(--gold);">★ 4.8</span>
                         </div>
                         <h3 class="card-title">Barcelona, Spain</h3>
-                        <p style="font-size:0.9rem; color:var(--text-light);">Gaudí architecture, lively tapas plazas, and Mediterranean breezes.</p>
+                        <p style="font-size:0.94rem; color:var(--text-light);">Gaudí architecture, lively tapas plazas, and Mediterranean breezes.</p>
                         <div style="margin-top:auto; padding-top:1.1rem; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
                             <span class="card-price">From $980</span>
                             <a href="planner.html?dest=Barcelona%2C%20Spain" class="tp-btn-sm tp-btn-primary">Plan Trip →</a>
@@ -934,13 +545,13 @@
             <div class="tp-packages-grid">
                 <article class="tp-package-card">
                     <div class="tp-package-media">
-                        <img src="https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=800&q=80" alt="Goa palm coastline">
+                        <img src="https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=800&q=80" alt="Goa palm coastline" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                         <span class="tp-package-duration">4 Nights / 5 Days</span>
                         <span class="tp-package-rating">★ 4.9 (340)</span>
                     </div>
                     <div class="tp-package-body">
                         <h3 class="card-title">Coastal Goa &amp; Heritage Retreat</h3>
-                        <p style="font-size:0.88rem; color:var(--text-light);">North beach promenades, Old Goa basilicas, spice plantations, and sunset cruises.</p>
+                        <p style="font-size:0.92rem; color:var(--text-light);">North beach promenades, Old Goa basilicas, spice plantations, and sunset cruises.</p>
                         <div class="tp-package-perks">
                             <span class="tp-perk-pill">Boutique Resort</span>
                             <span class="tp-perk-pill">Breakfast Daily</span>
@@ -948,7 +559,7 @@
                         </div>
                         <div style="margin-top:auto; display:flex; justify-content:space-between; align-items:center; padding-top:0.9rem; border-top:1px solid var(--border);">
                             <div>
-                                <div style="font-size:0.75rem; color:var(--text-light);">Per Traveler</div>
+                                <div style="font-size:0.82rem; color:var(--text-light);">Per Traveler</div>
                                 <span class="card-price">$420</span>
                             </div>
                             <a href="planner.html?dest=Goa%2C%20India" class="tp-btn-sm tp-btn-primary">Customize Trip</a>
@@ -958,13 +569,13 @@
 
                 <article class="tp-package-card">
                     <div class="tp-package-media">
-                        <img src="https://images.unsplash.com/photo-1530122037265-a5f1f91d3b99?auto=format&fit=crop&w=800&q=80" alt="Swiss Alps scenic mountain railway">
+                        <img src="https://images.unsplash.com/photo-1530122037265-a5f1f91d3b99?auto=format&fit=crop&w=800&q=80" alt="Swiss Alps scenic mountain railway" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                         <span class="tp-package-duration">6 Nights / 7 Days</span>
                         <span class="tp-package-rating">★ 4.9 (512)</span>
                     </div>
                     <div class="tp-package-body">
                         <h3 class="card-title">Swiss Alps &amp; Panoramic Rail</h3>
-                        <p style="font-size:0.88rem; color:var(--text-light);">Lucerne lakes, Jungfraujoch peaks, scenic train routes, and chocolate workshops.</p>
+                        <p style="font-size:0.92rem; color:var(--text-light);">Lucerne lakes, Jungfraujoch peaks, scenic train routes, and chocolate workshops.</p>
                         <div class="tp-package-perks">
                             <span class="tp-perk-pill">Swiss Travel Pass</span>
                             <span class="tp-perk-pill">4★ Alpine Hotels</span>
@@ -972,7 +583,7 @@
                         </div>
                         <div style="margin-top:auto; display:flex; justify-content:space-between; align-items:center; padding-top:0.9rem; border-top:1px solid var(--border);">
                             <div>
-                                <div style="font-size:0.75rem; color:var(--text-light);">Per Traveler</div>
+                                <div style="font-size:0.82rem; color:var(--text-light);">Per Traveler</div>
                                 <span class="card-price">$1,890</span>
                             </div>
                             <a href="planner.html?dest=Zurich%2C%20Switzerland" class="tp-btn-sm tp-btn-primary">Customize Trip</a>
@@ -982,13 +593,13 @@
 
                 <article class="tp-package-card">
                     <div class="tp-package-media">
-                        <img src="https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=800&q=80" alt="Rome Colosseum twilight">
+                        <img src="https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=800&q=80" alt="Rome Colosseum twilight" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                         <span class="tp-package-duration">5 Nights / 6 Days</span>
                         <span class="tp-package-rating">★ 4.8 (288)</span>
                     </div>
                     <div class="tp-package-body">
                         <h3 class="card-title">Classic Rome &amp; Amalfi Escape</h3>
-                        <p style="font-size:0.88rem; color:var(--text-light);">Colosseum skip-the-line tours, Trastevere food walks, and Amalfi cliff towns.</p>
+                        <p style="font-size:0.92rem; color:var(--text-light);">Colosseum skip-the-line tours, Trastevere food walks, and Amalfi cliff towns.</p>
                         <div class="tp-package-perks">
                             <span class="tp-perk-pill">Priority Tickets</span>
                             <span class="tp-perk-pill">City-Center Stay</span>
@@ -996,7 +607,7 @@
                         </div>
                         <div style="margin-top:auto; display:flex; justify-content:space-between; align-items:center; padding-top:0.9rem; border-top:1px solid var(--border);">
                             <div>
-                                <div style="font-size:0.75rem; color:var(--text-light);">Per Traveler</div>
+                                <div style="font-size:0.82rem; color:var(--text-light);">Per Traveler</div>
                                 <span class="card-price">$1,460</span>
                             </div>
                             <a href="planner.html?dest=Rome%2C%20Italy" class="tp-btn-sm tp-btn-primary">Customize Trip</a>
@@ -1166,11 +777,8 @@
         <div class="tp-container">
             <div class="tp-footer-grid">
                 <div class="tp-footer-brand">
-                    <a href="index.html" class="logo" style="color:var(--white);">
-                        <span class="logo-mark" aria-hidden="true">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
-                        </span>
-                        Trip<span>Planner</span>
+                    <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
+                        <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
                     </a>
                     <p>Global travel planning studio combining curated holiday inspiration, structured multi-day itineraries, interactive maps, and precision travel budgeting.</p>
                 </div>
