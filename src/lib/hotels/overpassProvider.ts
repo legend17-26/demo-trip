@@ -12,9 +12,14 @@ import { validateOfficialWebsiteUrl } from "@/lib/hotels/websiteValidation";
 const USER_AGENT = "TripPlannerApp/2.0 (https://tripplanner.local; contact@tripplanner.local)";
 const DEFAULT_OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://lz4.overpass-api.de/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
 ];
+
+// Deprioritize recently failed/rate-limited mirrors for 60s to speed up failover
+const endpointCooldownUntil = new Map<string, number>();
+const ENDPOINT_COOLDOWN_MS = 60 * 1000;
 
 export interface OverpassElement {
   type: OsmElementType | string;
@@ -60,9 +65,23 @@ const CATEGORY_LABELS: Record<AccommodationCategory, string> = {
 export function getConfiguredOverpassEndpoints(): string[] {
   const configured = (process.env.OVERPASS_API_URL || "").trim();
   if (configured) {
-    return [configured];
+    return configured
+      .split(",")
+      .map((u) => u.trim())
+      .filter(Boolean);
   }
-  return DEFAULT_OVERPASS_ENDPOINTS;
+  const now = Date.now();
+  const healthy: string[] = [];
+  const cooling: string[] = [];
+  for (const ep of DEFAULT_OVERPASS_ENDPOINTS) {
+    const until = endpointCooldownUntil.get(ep) || 0;
+    if (until > now) {
+      cooling.push(ep);
+    } else {
+      healthy.push(ep);
+    }
+  }
+  return [...healthy, ...cooling];
 }
 
 export function normalizeAccommodationCategory(
@@ -344,10 +363,14 @@ export function parseOverpassElements(
 ): NormalizedHotel[] {
   const normalized: NormalizedHotel[] = [];
   for (const el of elements || []) {
-    const hotel = normalizeOsmElement(el, referenceCenter);
-    if (!hotel) continue;
-    if (categoryFilter !== "all" && hotel.category !== categoryFilter) continue;
-    normalized.push(hotel);
+    try {
+      const hotel = normalizeOsmElement(el, referenceCenter);
+      if (!hotel) continue;
+      if (categoryFilter !== "all" && hotel.category !== categoryFilter) continue;
+      normalized.push(hotel);
+    } catch {
+      // Skip malformed individual OSM element safely
+    }
   }
 
   const unique = deduplicateHotels(normalized);
@@ -385,26 +408,22 @@ export function buildOverpassHotelQuery(options: {
       ? `["tourism"~"^(hotel|hostel|motel|guest_house|apartment)$"]`
       : `["tourism"="${options.category}"]`;
 
-  return `[out:json][timeout:18];
+  return `[out:json][timeout:10];
 (
   nwr${tourismFilter}["name"](${south},${west},${north},${east});
 );
 out center tags ${safeLimit};`;
 }
 
-export async function queryOverpassHotels(options: {
+async function fetchOverpassBatch(options: {
   latitude: number;
   longitude: number;
   radiusKm: number;
   category: AccommodationCategoryFilter;
   limit: number;
-  timeoutMs?: number;
+  timeoutMs: number;
+  endpoints: string[];
 }): Promise<NormalizedHotel[]> {
-  if (!isValidCoordinate(options.latitude, options.longitude)) {
-    throw new Error("Invalid coordinates supplied to Overpass hotel query");
-  }
-
-  const timeoutMs = options.timeoutMs ?? 22000;
   const query = buildOverpassHotelQuery({
     latitude: options.latitude,
     longitude: options.longitude,
@@ -413,12 +432,11 @@ export async function queryOverpassHotels(options: {
     maxElements: Math.min(80, Math.max(options.limit * 2, 30)),
   });
 
-  const endpoints = getConfiguredOverpassEndpoints();
   let lastError: OverpassError | null = null;
 
-  for (const endpoint of endpoints) {
+  for (const endpoint of options.endpoints) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs);
 
     try {
       const res = await fetch(endpoint, {
@@ -433,6 +451,7 @@ export async function queryOverpassHotels(options: {
       });
 
       if (res.status === 429) {
+        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
         lastError = new OverpassError(
           "OpenStreetMap Overpass server is temporarily rate-limiting requests. Please retry shortly.",
           "OVERPASS_RATE_LIMITED",
@@ -442,6 +461,7 @@ export async function queryOverpassHotels(options: {
       }
 
       if (res.status === 504 || res.status === 408) {
+        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
         lastError = new OverpassError(
           "OpenStreetMap Overpass query timed out. Try a smaller search radius or retry.",
           "OVERPASS_TIMEOUT",
@@ -451,6 +471,7 @@ export async function queryOverpassHotels(options: {
       }
 
       if (!res.ok) {
+        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
         lastError = new OverpassError(
           "OpenStreetMap Overpass server is temporarily unavailable. Please try again.",
           "OVERPASS_UNAVAILABLE",
@@ -461,6 +482,7 @@ export async function queryOverpassHotels(options: {
 
       const contentType = (res.headers?.get?.("content-type") || "").toLowerCase();
       if (contentType && !contentType.includes("json")) {
+        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
         lastError = new OverpassError(
           "OpenStreetMap Overpass endpoint returned a non-JSON response. Retrying fallback.",
           "OVERPASS_UNAVAILABLE",
@@ -479,6 +501,9 @@ export async function queryOverpassHotels(options: {
         continue;
       }
 
+      // Clear any previous cooldown on successful response
+      endpointCooldownUntil.delete(endpoint);
+
       const parsed = parseOverpassElements(
         json.elements,
         { latitude: options.latitude, longitude: options.longitude },
@@ -487,6 +512,7 @@ export async function queryOverpassHotels(options: {
 
       return parsed.slice(0, options.limit);
     } catch (err) {
+      endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
       if ((err as Error)?.name === "AbortError") {
         lastError = new OverpassError(
           "OpenStreetMap Overpass request timed out. Try a smaller search radius or retry.",
@@ -513,4 +539,58 @@ export async function queryOverpassHotels(options: {
       503
     )
   );
+}
+
+export async function queryOverpassHotels(options: {
+  latitude: number;
+  longitude: number;
+  radiusKm: number;
+  category: AccommodationCategoryFilter;
+  limit: number;
+  timeoutMs?: number;
+}): Promise<NormalizedHotel[]> {
+  if (
+    !isValidCoordinate(options.latitude, options.longitude) ||
+    (options.latitude === 0 && options.longitude === 0)
+  ) {
+    throw new Error("Invalid coordinates supplied to Overpass hotel query");
+  }
+
+  const timeoutMs = options.timeoutMs ?? 8500;
+  const endpoints = getConfiguredOverpassEndpoints();
+
+  try {
+    return await fetchOverpassBatch({
+      latitude: options.latitude,
+      longitude: options.longitude,
+      radiusKm: options.radiusKm,
+      category: options.category,
+      limit: options.limit,
+      timeoutMs,
+      endpoints,
+    });
+  } catch (err) {
+    // If a wide search timed out in a dense city, try a lighter 2.5 km central bbox on the primary mirror
+    if (
+      err instanceof OverpassError &&
+      err.code === "OVERPASS_TIMEOUT" &&
+      options.radiusKm > 3 &&
+      endpoints.length > 0
+    ) {
+      try {
+        return await fetchOverpassBatch({
+          latitude: options.latitude,
+          longitude: options.longitude,
+          radiusKm: 2.5,
+          category: options.category,
+          limit: options.limit,
+          timeoutMs: Math.min(timeoutMs, 6500),
+          endpoints: endpoints.slice(0, 2),
+        });
+      } catch {
+        throw err;
+      }
+    }
+    throw err;
+  }
 }

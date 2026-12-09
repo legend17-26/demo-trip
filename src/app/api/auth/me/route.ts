@@ -1,9 +1,15 @@
 import { NextRequest } from "next/server";
-import { extractSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
+import {
+  extractSessionToken,
+  getClearSessionCookieOptions,
+  isSecureCookie,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth";
 import { validateSession } from "@/lib/services/sessionService";
 import { jsonSuccess, jsonError, handleApiError } from "@/lib/apiResponse";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,7 +27,7 @@ export async function GET(req: NextRequest) {
     const sessionData = await validateSession(token);
 
     if (!sessionData) {
-      return jsonError(
+      const response = jsonError(
         "Session invalid or expired. Please sign in again",
         "UNAUTHORIZED",
         401,
@@ -30,6 +36,8 @@ export async function GET(req: NextRequest) {
           "Cache-Control": "no-store, no-cache, must-revalidate",
         }
       );
+      response.cookies.set(getClearSessionCookieOptions(isSecureCookie(req)));
+      return response;
     }
 
     return jsonSuccess(

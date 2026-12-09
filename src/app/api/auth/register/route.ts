@@ -1,39 +1,43 @@
 import { NextRequest } from "next/server";
 import { registerSchema } from "@/lib/validation/authSchemas";
-import { createUser } from "@/lib/services/userService";
-import { createSession } from "@/lib/services/sessionService";
+import { createUserWithSession } from "@/lib/services/userService";
 import {
-  createSessionCookie,
+  extractSessionToken,
   isSecureCookie,
   getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
 } from "@/lib/auth";
+import { revokeSession } from "@/lib/services/sessionService";
 import { parseJsonBody } from "@/lib/authGuard";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await parseJsonBody(req);
     const validatedData = registerSchema.parse(body);
 
-    // 1. Create User and Profile
-    const newUser = await createUser(validatedData);
-
-    // 2. Automatically establish secure session
     const userAgent = req.headers.get("user-agent") || undefined;
     const ipAddress =
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined;
 
-    const { rawToken, expiresAt } = await createSession(
-      newUser.id,
+    // Atomically create user, default profile, and initial database-backed session
+    const { user: newUser, session } = await createUserWithSession(validatedData, {
       userAgent,
-      ipAddress
-    );
+      ipAddress,
+    });
 
-    // 3. Set secure HttpOnly session cookie
+    // If this browser already carried an old session cookie, revoke the previous session cleanly
+    const priorToken =
+      req.cookies.get(SESSION_COOKIE_NAME)?.value ||
+      extractSessionToken(req.headers.get("cookie"));
+    if (priorToken && priorToken !== session.rawToken) {
+      await revokeSession(priorToken);
+    }
+
     const isSecure = isSecureCookie(req);
-    const cookieHeader = createSessionCookie(rawToken, expiresAt, isSecure);
 
     const response = jsonSuccess(
       {
@@ -42,13 +46,13 @@ export async function POST(req: NextRequest) {
       },
       201,
       {
-        "Set-Cookie": cookieHeader,
+        "Cache-Control": "no-store, no-cache, must-revalidate",
       }
     );
 
     response.cookies.set({
-      ...getSessionCookieOptions(expiresAt, isSecure),
-      value: rawToken,
+      ...getSessionCookieOptions(session.expiresAt, isSecure),
+      value: session.rawToken,
     });
 
     return response;

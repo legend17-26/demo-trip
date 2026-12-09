@@ -215,10 +215,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     initializeWithinAreaFilter();
     initHierarchySearchableAutocomplete();
     updateMoreFiltersBadge();
-    await loadAllCountriesDirectory();
+
+    // Load 250-country directory in parallel so initial URL searches execute immediately
+    const countriesReadyPromise = loadAllCountriesDirectory().catch(() => {});
 
     const params = new URLSearchParams(window.location.search);
-    const initialQuery = params.get('query') || params.get('dest') || '';
+    const initialQuery = params.get('query') || params.get('dest') || params.get('q') || '';
+    const worldwideParam = params.get('worldwide') === 'true';
     const countryParam = params.get('country') || '';
     const countryCodeParam = (params.get('countryCode') || '').trim().toUpperCase();
     const regionParam = params.get('region') || '';
@@ -270,12 +273,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             category: matchingStored?.category || 'place',
         });
 
-        await runLiveDiscovery({ reset: true });
+        await runDiscoveryForLocation(currentCenter, true);
     } else if (initialQuery) {
         const searchBar = document.getElementById('destination-search-bar');
         if (searchBar) searchBar.value = initialQuery;
-        await executeDirectGlobalSearch(initialQuery);
+        await executeDirectGlobalSearch(initialQuery, { worldwide: worldwideParam, skipUrlUpdate: true });
     } else if (countryParam) {
+        await countriesReadyPromise;
         await selectCountryByCode(countryParam);
     } else {
         renderWorldOverviewCards();
@@ -1585,7 +1589,7 @@ async function useCurrentLocationInExplorer() {
             searchInput.value = resolvedAddress.formattedAddress;
         }
 
-        await runLiveDiscovery({ reset: true });
+        await runDiscoveryForLocation(currentCenter, true);
     } catch (err) {
         const msg =
             err?.message ||
@@ -1600,52 +1604,93 @@ async function useCurrentLocationInExplorer() {
     }
 }
 
-async function executeDirectGlobalSearch(overrideQuery) {
+function syncDestinationSearchUrl(query, extra = {}) {
+    try {
+        const url = new URL(window.location.href);
+        url.search = '';
+        if (query) url.searchParams.set('query', query);
+        Object.entries(extra || {}).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && v !== '') {
+                url.searchParams.set(k, String(v));
+            }
+        });
+        window.history.replaceState({}, '', url.toString());
+    } catch {
+        // Ignore history API issues in restricted environments
+    }
+}
+
+async function executeDirectGlobalSearch(overrideQuery, options = {}) {
     const query = (overrideQuery ?? document.getElementById('destination-search-bar')?.value ?? '').trim();
     if (query.length < 2) {
         window.TripUI?.showToast('Enter at least 2 characters to search worldwide.', 'info');
         return;
     }
 
-    setCardsLoadingState(`Searching worldwide for "${query}"...`);
+    const dropdown = document.getElementById('search-autocomplete-box');
+    if (dropdown) dropdown.style.display = 'none';
+
+    if (!options.skipUrlUpdate) {
+        syncDestinationSearchUrl(query, {
+            worldwide: options.worldwide ? 'true' : undefined,
+        });
+    }
+
+    setCardsLoadingState(`Searching destinations for "${query}"...`);
     try {
-        const params = new URLSearchParams({ q: query, limit: '16' });
+        const params = new URLSearchParams({ q: query, autocomplete: 'true', limit: '12' });
         if (selectedCountry?.isoCode) {
             params.set('countryCode', selectedCountry.isoCode);
         }
+        if (options.worldwide) {
+            params.set('worldwide', 'true');
+        }
         const res = await window.TripUI.apiFetch(`/api/geo/search?${params.toString()}`);
-        const places = res.data?.places || [];
+        const places = (res.data?.places || []).filter(
+            (p) =>
+                window.TripUI?.isValidCoordinate(p.latitude, p.longitude) &&
+                !(Number(p.latitude) === 0 && Number(p.longitude) === 0)
+        );
 
         const badge = document.getElementById('geo-provider-badge');
         if (badge && res.data?.provider) badge.textContent = `Provider: ${res.data.provider}`;
 
         if (places.length === 0) {
             currentPlaces = [];
-            renderPlacesCards([], `No results found for "${query}". Try searching with city & country name.`);
+            renderPlacesCards([], `No matching destinations found for "${query}". Try a city, region, or country name.`);
             return;
         }
 
-        // Anchor center to primary match and render search results + nearby discovery if single hub
+        const primary = places[0];
         currentCenter = {
-            latitude: places[0].latitude,
-            longitude: places[0].longitude,
-            placeName: places[0].city || places[0].name,
-            country: places[0].country,
-            countryCode: places[0].countryCode,
+            placeId: primary.placeId || null,
+            latitude: primary.latitude,
+            longitude: primary.longitude,
+            placeName: primary.city || primary.name,
+            regionName: primary.region || primary.state || '',
+            country: primary.country || '',
+            countryCode: primary.countryCode || '',
         };
-        selectedCountry = null;
+
+        window.TripUI.setSelectedDestination?.(primary);
+
+        selectedCountry = primary.countryCode
+            ? allCountriesCache.find((c) => c.isoCode === primary.countryCode) || null
+            : null;
         selectedRegion = null;
-        selectedCity = null;
+        selectedCity = primary.city
+            ? { name: primary.city, latitude: primary.latitude, longitude: primary.longitude }
+            : null;
         updateBreadcrumb();
 
-        currentPlaces = places;
-        discoveryHasMore = false;
-        renderPlacesCards(
-            places,
-            `Showing ${places.length} global search match${places.length === 1 ? '' : 'es'} for "${query}".`
-        );
+        // Automatically run live attraction discovery for the resolved destination so results appear in one action
+        await runDiscoveryForLocation(currentCenter, true, primary, places);
     } catch (err) {
-        renderPlacesCards([], err.message || 'Global search request failed.');
+        currentPlaces = [];
+        renderPlacesErrorState(
+            err.message || 'Unable to fetch destination results right now. Please try again.',
+            () => executeDirectGlobalSearch(query, options)
+        );
     }
 }
 
@@ -2172,7 +2217,7 @@ function renderWorldOverviewCards() {
     );
 }
 
-async function runDiscoveryForLocation(center, resetOffset = true, leadPlace = null) {
+async function runDiscoveryForLocation(center, resetOffset = true, leadPlace = null, fallbackSearchPlaces = null) {
     currentCenter = center;
     if (resetOffset) {
         currentOffset = 0;
@@ -2255,13 +2300,66 @@ async function runDiscoveryForLocation(center, resetOffset = true, leadPlace = n
             catTitle = `places across ${selectedCategories.size} categories`;
         }
 
+        if (resetOffset && currentPlaces.length === 0 && Array.isArray(fallbackSearchPlaces) && fallbackSearchPlaces.length > 0) {
+            currentPlaces = fallbackSearchPlaces;
+            discoveryHasMore = false;
+            renderPlacesCards(
+                currentPlaces,
+                `Showing ${currentPlaces.length} matching destination${currentPlaces.length === 1 ? '' : 's'} for ${label}.`
+            );
+            return;
+        }
+
         renderPlacesCards(
             currentPlaces,
             `Showing ${currentPlaces.length} ${catTitle} within ${activeRadiusKm} km of ${label} (sorted by ${activeSort}).`
         );
     } catch (err) {
-        renderPlacesCards([], err.message || 'Unable to load discovery places right now.');
+        if (resetOffset && Array.isArray(fallbackSearchPlaces) && fallbackSearchPlaces.length > 0) {
+            currentPlaces = fallbackSearchPlaces;
+            discoveryHasMore = false;
+            renderPlacesCards(
+                currentPlaces,
+                `Showing ${currentPlaces.length} matching destination${currentPlaces.length === 1 ? '' : 's'} for ${center.placeName || 'your search'}.`
+            );
+            return;
+        }
+        renderPlacesErrorState(
+            err.message || 'Unable to load discovery places right now.',
+            () => runDiscoveryForLocation(center, resetOffset, leadPlace, fallbackSearchPlaces)
+        );
     }
+}
+
+function renderPlacesErrorState(message, onRetry) {
+    const grid = document.getElementById('destinations-cards-grid');
+    const summaryEl = document.getElementById('explorer-result-summary');
+    const loadMoreWrap = document.getElementById('load-more-container');
+    if (loadMoreWrap) loadMoreWrap.style.display = 'none';
+    if (summaryEl) summaryEl.textContent = 'Search request failed.';
+    if (!grid) return;
+
+    grid.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'tp-empty-state';
+    box.style.gridColumn = '1 / -1';
+
+    const p = document.createElement('p');
+    p.style.cssText = 'margin:0 0 0.85rem; color:var(--danger); font-weight:600;';
+    p.textContent = message;
+    box.appendChild(p);
+
+    if (typeof onRetry === 'function') {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'tp-btn-sm tp-btn-primary';
+        retryBtn.textContent = 'Retry Search';
+        retryBtn.addEventListener('click', onRetry);
+        box.appendChild(retryBtn);
+    }
+
+    grid.appendChild(box);
+    syncDiscoveryMapMarkers([]);
 }
 
 async function loadMoreDiscoveredPlaces() {
@@ -2315,6 +2413,9 @@ function buildMapLinkForPlace(place) {
         lng: String(Number(place.longitude).toFixed(5)),
         city: place.name || place.city || '',
     });
+    if (place.country) q.set('country', place.country);
+    if (place.countryCode) q.set('countryCode', place.countryCode);
+    if (place.formattedAddress) q.set('address', place.formattedAddress);
     return `map.html?${q.toString()}`;
 }
 
@@ -3429,10 +3530,32 @@ function syncDiscoveryMapMarkers(places) {
     discoveryMarkers.forEach((m) => discoveryMap.removeLayer(m));
     discoveryMarkers = [];
 
-    if (!places || places.length === 0) return;
-
     const bounds = [];
     const esc = window.TripUI.escapeHtml;
+
+    if (currentCenter && window.TripUI?.toLeafletLatLng(currentCenter.latitude, currentCenter.longitude)) {
+        const centerLL = window.TripUI.toLeafletLatLng(currentCenter.latitude, currentCenter.longitude);
+        const centerMarker = L.circleMarker(centerLL, {
+            radius: 8,
+            color: '#FFFFFF',
+            weight: 2.5,
+            fillColor: '#FF7A1A',
+            fillOpacity: 1,
+        }).addTo(discoveryMap);
+        centerMarker.bindPopup(`
+            <div style="font-family:inherit; min-width:170px;">
+                <strong style="color:#102A43; font-size:0.9rem;">${esc(currentCenter.placeName || 'Selected Destination')}</strong>
+                <div style="font-size:0.75rem; color:#62748A; margin-top:0.15rem;">${esc([currentCenter.regionName, currentCenter.country].filter(Boolean).join(', ') || 'Search center')}</div>
+            </div>
+        `);
+        discoveryMarkers.push(centerMarker);
+        bounds.push(centerLL);
+    }
+
+    if (!places || places.length === 0) {
+        if (bounds.length > 0) fitDiscoveryMapBounds(bounds);
+        return;
+    }
 
     places.forEach((place) => {
         const latLng = window.TripUI.toLeafletLatLng(place.latitude, place.longitude);
@@ -3444,9 +3567,9 @@ function syncDiscoveryMapMarkers(places) {
         const marker = L.marker(latLng).addTo(discoveryMap);
         marker.bindPopup(`
             <div style="font-family:inherit; min-width:185px;">
-                <strong style="color:#0b2545; font-size:0.92rem;">${esc(place.name)}</strong>
+                <strong style="color:#102A43; font-size:0.92rem;">${esc(place.name)}</strong>
                 <div style="font-size:0.78rem; color:#475569; margin:0.2rem 0 0.45rem;">${esc(place.formattedAddress || '')}</div>
-                <span style="font-size:0.72rem; font-weight:700; text-transform:uppercase; color:#1d4ed8;">${esc(place.category)}${esc(distBadge)}</span>
+                <span style="font-size:0.72rem; font-weight:700; text-transform:uppercase; color:#183B56;">${esc(place.category)}${esc(distBadge)}</span>
             </div>
         `);
         discoveryMarkers.push(marker);

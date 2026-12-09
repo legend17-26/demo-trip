@@ -11,8 +11,8 @@
         .dest-hero {
             position: relative;
             margin-top: 0;
-            min-height: clamp(360px, 46vh, 450px);
-            padding: 3.25rem 0 4rem;
+            min-height: clamp(390px, 50vh, 490px);
+            padding: calc(var(--nav-height) + 2.5rem) 0 4rem;
             background-color: var(--tp-navy);
             color: var(--white);
             text-align: center;
@@ -1237,7 +1237,7 @@
         }
 
         .dest-card-overlay-title {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-family: var(--font-heading);
             font-size: 1.05rem;
             font-weight: 800;
             line-height: 1.2;
@@ -1345,7 +1345,7 @@
         }
 
         .dest-fallback-title {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-family: var(--font-heading);
             font-size: 1.05rem;
             font-weight: 800;
             line-height: 1.25;
@@ -1760,26 +1760,26 @@
 </head>
 <body>
 
-    <nav class="navbar" aria-label="Main navigation">
-        <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
-            <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
-        </a>
-        <ul class="nav-links">
-            <li><a href="index.html">Home</a></li>
-            <li><a href="search.html" class="active">Destinations</a></li>
-            <li><a href="budget.html">Budget</a></li>
-            <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
-            <li><a href="map.html">Map</a></li>
-            <li><a href="profile.html">Profile</a></li>
-        </ul>
-        <div class="nav-auth">
-            <a href="login.html" class="btn-login">Login</a>
-            <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
-        </div>
-    </nav>
-
-    <!-- Full-Width Travel Hero Section with Animated Slideshow -->
+    <!-- Full-Width Travel Hero Section with Integrated Transparent Navbar -->
     <header class="dest-hero" id="dest-hero-section">
+        <nav class="navbar navbar-transparent" aria-label="Main navigation">
+            <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
+                <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
+            </a>
+            <ul class="nav-links">
+                <li><a href="index.html">Home</a></li>
+                <li><a href="search.html" class="active">Destinations</a></li>
+                <li><a href="budget.html">Budget</a></li>
+                <li><a href="recommendations.html">Hotels &amp; Flights</a></li>
+                <li><a href="map.html">Map</a></li>
+                <li><a href="profile.html">Profile</a></li>
+            </ul>
+            <div class="nav-auth">
+                <a href="login.html" class="btn-login">Login</a>
+                <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+            </div>
+        </nav>
+
         <!-- Background Slideshow Track -->
         <div class="dest-hero-slideshow" id="dest-hero-slideshow" aria-hidden="true">
             <div class="dest-hero-slide is-active" data-index="0">
@@ -1807,9 +1807,8 @@
 
         <!-- Foreground Stationary Content -->
         <div class="tp-container dest-hero-inner">
-            <span class="tp-eyebrow" style="background:rgba(255,255,255,0.16); color:#fdba74;">Worldwide Tourist Attraction Atlas · 250 Countries &amp; Landmarks</span>
             <h1>Discover Iconic Attractions Everywhere on Earth</h1>
-            <p style="color:#e2e8f0; max-width:690px; margin:0 auto;">Browse countries, states, and towns worldwide to uncover historical monuments, beaches, mountains, waterfalls, temples, museums, and hidden local wonders.</p>
+            <p style="color:#e2e8f0; max-width:660px; margin:0 auto;">Browse countries, states, and cities worldwide to uncover monuments, beaches, mountains, museums, and local highlights.</p>
 
             <div class="search-box-wrapper">
                 <div class="search-bar-shell">

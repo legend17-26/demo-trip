@@ -8,6 +8,10 @@ import {
 import { checkRateLimit } from "@/lib/rateLimit";
 import { hotelDiscoverQuerySchema } from "@/lib/validation/hotelSchemas";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 30;
+
 export async function GET(req: NextRequest) {
   try {
     const rateLimited = checkRateLimit(req, {

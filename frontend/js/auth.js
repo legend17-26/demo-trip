@@ -3,30 +3,111 @@
  * Path: js/auth.js
  *
  * All session tokens and credentials are encrypted and stored in HttpOnly cookies.
- * Passwords are NEVER written to localStorage.
+ * Passwords are NEVER written to localStorage or displayed in error messages.
  */
 
 let isAuthSubmitting = false;
 
+const AUTH_SAFE_INTERNAL_PAGES = new Set([
+    '/',
+    '/index.html',
+    '/planner.html',
+    '/profile.html',
+    '/budget.html',
+    '/search.html',
+    '/map.html',
+    '/recommendations.html',
+    '/chatbot.html'
+]);
+
+function sanitizeAuthRedirect(rawRedirect, fallback = 'profile.html') {
+    if (window.TripUI && typeof window.TripUI.getSafeRedirect === 'function') {
+        return window.TripUI.getSafeRedirect(rawRedirect, fallback);
+    }
+    if (!rawRedirect || typeof rawRedirect !== 'string') return fallback;
+    const trimmed = rawRedirect.trim();
+    if (!trimmed) return fallback;
+
+    if (
+        /[\u0000-\u001F\u007F\\]/.test(trimmed) ||
+        trimmed.startsWith('//') ||
+        /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+    ) {
+        return fallback;
+    }
+
+    const pathPart = trimmed.split(/[?#]/)[0];
+    if (/(^|\/)\.\.(\/|$)/.test(pathPart)) {
+        return fallback;
+    }
+
+    try {
+        const baseOrigin = 'https://tripplanner.local';
+        const candidate = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+        const parsed = new URL(candidate, baseOrigin);
+        if (parsed.origin !== baseOrigin || !AUTH_SAFE_INTERNAL_PAGES.has(parsed.pathname)) {
+            return fallback;
+        }
+        const relativePath = parsed.pathname === '/' ? 'index.html' : parsed.pathname.replace(/^\/+/, '');
+        return `${relativePath}${parsed.search}${parsed.hash}` || fallback;
+    } catch {
+        return fallback;
+    }
+}
+
 function getSafeAuthRedirect() {
     const urlParams = new URLSearchParams(window.location.search);
-    const raw = urlParams.get('redirect');
-    if (!raw || typeof raw !== 'string') return 'profile.html';
-    const trimmed = raw.trim();
-    if (
-        trimmed.startsWith('http://') ||
-        trimmed.startsWith('https://') ||
-        trimmed.startsWith('//') ||
-        trimmed.toLowerCase().startsWith('javascript:') ||
-        trimmed.toLowerCase().startsWith('data:')
-    ) {
-        return 'profile.html';
+    return sanitizeAuthRedirect(urlParams.get('redirect'), 'profile.html');
+}
+
+async function parseAuthJsonSafe(response) {
+    try {
+        return await response.json();
+    } catch {
+        return null;
     }
-    const cleaned = trimmed.replace(/^\/+/, '');
-    if (!/^[a-zA-Z0-9_./?=&-]+$/.test(cleaned)) {
-        return 'profile.html';
+}
+
+function resolveUserFriendlyAuthError(status, payload, mode = 'login') {
+    const code = payload?.error?.code || '';
+    const serverMessage = typeof payload?.error?.message === 'string' ? payload.error.message.trim() : '';
+
+    if (code === 'EMAIL_ALREADY_EXISTS') {
+        return 'Email is already registered. Please sign in or use a different email.';
     }
-    return cleaned || 'profile.html';
+    if (code === 'USERNAME_ALREADY_EXISTS') {
+        return 'Username is already taken. Please choose another.';
+    }
+    if (code === 'INVALID_CREDENTIALS') {
+        return 'Invalid email, username, or password.';
+    }
+    if (code === 'DATABASE_UNAVAILABLE' || code === 'DATABASE_SCHEMA_ERROR') {
+        return 'Database temporarily unavailable. Please try again shortly.';
+    }
+    if (code === 'AUTH_SERVICE_UNAVAILABLE') {
+        return 'Authentication service temporarily unavailable. Please try again later.';
+    }
+    if (code === 'RATE_LIMITED' || status === 429) {
+        return 'Too many attempts. Please wait a moment and try again.';
+    }
+    if (code === 'VALIDATION_ERROR' || status === 422) {
+        const details = Array.isArray(payload?.error?.details) ? payload.error.details : [];
+        if (details.length > 0 && details[0]?.message) {
+            return details[0].message;
+        }
+        return mode === 'signup'
+            ? 'Please check the highlighted registration fields.'
+            : 'Please check your email/username and password.';
+    }
+    if (status >= 500) {
+        return 'Authentication service temporarily unavailable. Please try again shortly.';
+    }
+    if (serverMessage && !/prisma|sql|postgres|stack|env|secret/i.test(serverMessage)) {
+        return serverMessage;
+    }
+    return mode === 'signup'
+        ? 'Registration could not be completed. Please check your details and try again.'
+        : 'Sign in failed. Please check your credentials and try again.';
 }
 
 function togglePasswordVisibility(inputId, btnEl) {
@@ -204,6 +285,7 @@ async function executeUserLogin(event) {
     }
 
     const originalBtnText = submitText ? submitText.textContent : (submitBtn ? submitBtn.textContent : 'Sign In');
+    let didSucceed = false;
 
     try {
         isAuthSubmitting = true;
@@ -217,17 +299,24 @@ async function executeUserLogin(event) {
             body: JSON.stringify({ emailOrUsername, password })
         });
 
-        const result = await response.json();
+        const result = await parseAuthJsonSafe(response);
 
-        if (!response.ok) {
-            const errorMessage = result.error?.message || 'Incorrect username/email or password. Please try again.';
+        if (!response.ok || !result?.success) {
+            const errorMessage = resolveUserFriendlyAuthError(response.status, result, 'login');
             showAuthFeedback(errorMessage, 'error');
-            if (response.status === 401) {
-                setFieldError('login-password', 'Incorrect credentials.');
+            if (response.status === 401 || result?.error?.code === 'INVALID_CREDENTIALS') {
+                setFieldError('login-password', 'Invalid email, username, or password.');
+            } else if (Array.isArray(result?.error?.details)) {
+                result.error.details.forEach((item) => {
+                    const fieldName = Array.isArray(item.path) ? item.path[0] : String(item.path || '');
+                    if (fieldName === 'emailOrUsername') setFieldError('login-email', item.message);
+                    if (fieldName === 'password') setFieldError('login-password', item.message);
+                });
             }
             return;
         }
 
+        didSucceed = true;
         showAuthFeedback('Access granted! Redirecting to your travel workspace...', 'success');
 
         if (window.TripUI && typeof window.TripUI.clearAuthCache === 'function') {
@@ -237,14 +326,16 @@ async function executeUserLogin(event) {
         const redirectTarget = getSafeAuthRedirect();
         setTimeout(() => {
             window.location.href = redirectTarget;
-        }, 400);
+        }, 350);
     } catch (err) {
         console.error('Login request error:', err);
-        showAuthFeedback('Unable to connect to the authentication server. Please try again.', 'error');
+        showAuthFeedback('Unable to reach the authentication service. Please check your connection and try again.', 'error');
     } finally {
-        isAuthSubmitting = false;
-        if (submitBtn) submitBtn.disabled = false;
-        if (submitText) submitText.textContent = originalBtnText;
+        if (!didSucceed) {
+            isAuthSubmitting = false;
+            if (submitBtn) submitBtn.disabled = false;
+            if (submitText) submitText.textContent = originalBtnText;
+        }
     }
 }
 
@@ -278,13 +369,13 @@ async function executeUserRegistration(event) {
         firstInvalidInput = nameInput;
     }
 
-    if (username.length < 3 || !/^[a-zA-Z0-9_]+$/.test(username)) {
-        setFieldError('signup-username', 'Username must be at least 3 alphanumeric characters (letters, numbers, underscores).');
+    if (username.length < 3 || username.length > 30 || !/^[a-zA-Z0-9_]+$/.test(username)) {
+        setFieldError('signup-username', 'Username must be 3–30 characters using letters, numbers, and underscores only.');
         hasValidationError = true;
         if (!firstInvalidInput) firstInvalidInput = usernameInput;
     }
 
-    if (!email || !email.includes('@') || !email.includes('.')) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         setFieldError('signup-email', 'Please provide a valid email address.');
         hasValidationError = true;
         if (!firstInvalidInput) firstInvalidInput = emailInput;
@@ -312,6 +403,7 @@ async function executeUserRegistration(event) {
     }
 
     const originalBtnText = submitText ? submitText.textContent : (submitBtn ? submitBtn.textContent : 'Create Account');
+    let didSucceed = false;
 
     try {
         isAuthSubmitting = true;
@@ -325,29 +417,31 @@ async function executeUserRegistration(event) {
             body: JSON.stringify({ name, username, email, password, confirmPassword })
         });
 
-        const result = await response.json();
+        const result = await parseAuthJsonSafe(response);
 
-        if (!response.ok) {
-            const errorMessage = result.error?.message || 'Registration failed. Please check your information.';
+        if (!response.ok || !result?.success) {
+            const errorMessage = resolveUserFriendlyAuthError(response.status, result, 'signup');
             showAuthFeedback(errorMessage, 'error');
 
-            if (result.error?.details && Array.isArray(result.error.details)) {
+            const errorCode = result?.error?.code || '';
+            if (Array.isArray(result?.error?.details)) {
                 result.error.details.forEach((item) => {
-                    const fieldName = item.path?.[0] || item.path;
+                    const fieldName = Array.isArray(item.path) ? item.path[0] : String(item.path || '');
                     if (fieldName === 'name') setFieldError('signup-name', item.message);
                     if (fieldName === 'username') setFieldError('signup-username', item.message);
                     if (fieldName === 'email') setFieldError('signup-email', item.message);
                     if (fieldName === 'password') setFieldError('signup-password', item.message);
                     if (fieldName === 'confirmPassword') setFieldError('signup-confirm-password', item.message);
                 });
-            } else if (errorMessage.toLowerCase().includes('username')) {
+            } else if (errorCode === 'USERNAME_ALREADY_EXISTS' || errorMessage.toLowerCase().includes('username')) {
                 setFieldError('signup-username', errorMessage);
-            } else if (errorMessage.toLowerCase().includes('email')) {
+            } else if (errorCode === 'EMAIL_ALREADY_EXISTS' || errorMessage.toLowerCase().includes('email')) {
                 setFieldError('signup-email', errorMessage);
             }
             return;
         }
 
+        didSucceed = true;
         showAuthFeedback('Registration successful! Setting up your workspace...', 'success');
 
         if (window.TripUI && typeof window.TripUI.clearAuthCache === 'function') {
@@ -357,14 +451,16 @@ async function executeUserRegistration(event) {
         const redirectTarget = getSafeAuthRedirect();
         setTimeout(() => {
             window.location.href = redirectTarget;
-        }, 500);
+        }, 400);
     } catch (err) {
         console.error('Registration request error:', err);
-        showAuthFeedback('Unable to connect to the authentication server. Please verify connectivity.', 'error');
+        showAuthFeedback('Unable to reach the authentication service. Please check your connection and try again.', 'error');
     } finally {
-        isAuthSubmitting = false;
-        if (submitBtn) submitBtn.disabled = false;
-        if (submitText) submitText.textContent = originalBtnText;
+        if (!didSucceed) {
+            isAuthSubmitting = false;
+            if (submitBtn) submitBtn.disabled = false;
+            if (submitText) submitText.textContent = originalBtnText;
+        }
     }
 }
 

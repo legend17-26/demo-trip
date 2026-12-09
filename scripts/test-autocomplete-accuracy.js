@@ -468,11 +468,12 @@ async function runTests() {
     "13. Stale/outdated autocomplete response cannot overwrite newer search results"
   );
 
-  // Test ambiguity guard: submitting without picking one of the 2 rows does NOT silently navigate
-  const navBeforeAmbig = harness.navHistory.length;
+  // Test single-action submit: submitting directly navigates to search.html?query=Mumbai in ONE action
+  const navBeforeSubmit = harness.navHistory.length;
   harness.sandbox.handleSearch();
   await new Promise((r) => setTimeout(r, 5));
-  const navAfterAmbig = harness.navHistory.length;
+  const navAfterSubmit = harness.navHistory.length;
+  const directSubmitUrl = harness.navHistory[harness.navHistory.length - 1] || "";
 
   // Now explicitly click row 0 ("Mumbai") -> preserves placeId & exact coordinates in sessionStorage & URL!
   rowsAfterStale[0].dispatch("click", {});
@@ -481,7 +482,8 @@ async function runTests() {
   const storedObj = storedJson ? JSON.parse(storedJson) : null;
 
   assert(
-    navBeforeAmbig === navAfterAmbig &&
+    navAfterSubmit === navBeforeSubmit + 1 &&
+      directSubmitUrl.includes("search.html?query=Mumbai") &&
       navigatedUrl.includes("search.html?") &&
       navigatedUrl.includes("placeId=openmeteo%3A1275339") &&
       navigatedUrl.includes("lat=19.072830") &&
@@ -489,8 +491,8 @@ async function runTests() {
       storedObj?.placeId === "openmeteo:1275339" &&
       Math.abs(storedObj.latitude - 19.07283) < 1e-5 &&
       Math.abs(storedObj.longitude - 72.88261) < 1e-5,
-    "10. Ambiguous submit requires explicit choice; clicking suggestion preserves exact placeId and coordinates without re-geocoding",
-    `ambigNav=${navAfterAmbig - navBeforeAmbig}, url=${navigatedUrl}`
+    "10. Single-action submit navigates immediately; clicking suggestion preserves exact placeId and coordinates without re-geocoding",
+    `directNav=${navAfterSubmit - navBeforeSubmit}, directUrl=${directSubmitUrl}, url=${navigatedUrl}`
   );
 
   console.log("\n=========================================================================");

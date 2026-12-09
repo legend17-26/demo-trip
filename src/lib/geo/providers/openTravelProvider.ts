@@ -750,13 +750,14 @@ export class OpenTravelGeoProvider implements GeoProvider {
 
         const lng = Number(m[1]);
         const lat = Number(m[2]);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        if (!isValidCoordinate(lat, lng) || (lat === 0 && lng === 0)) continue;
 
         const qId = b.place?.value?.split("/").pop() || `${lat}_${lng}`;
         const typeLabel = b.tLabel?.value || "landmark";
         const sitelinks = Number(b.pop?.value || 0);
         const kind = classifyTouristCategory(`${label} ${typeLabel}`, "attraction");
         const distanceKm = roundDistanceKm(options.latitude, options.longitude, lat, lng);
+        if (distanceKm > radiusKm + 0.5) continue;
         const imgUrl = toWikimediaThumbUrl(b.img?.value);
         const cityOrPlace = options.placeName || null;
         const countryLabel = options.countryName || options.countryCode || "";
@@ -888,10 +889,13 @@ export class OpenTravelGeoProvider implements GeoProvider {
             if (!isCommercialCategory && isNonTouristBusiness(feat)) continue;
             const norm = buildPhotonPlace(feat);
             if (!norm) continue;
+            if (!isValidCoordinate(norm.latitude, norm.longitude) || (norm.latitude === 0 && norm.longitude === 0)) {
+              continue;
+            }
             if (
               options.countryCode &&
               norm.countryCode &&
-              norm.countryCode !== options.countryCode.toUpperCase()
+              norm.countryCode.toUpperCase() !== options.countryCode.toUpperCase()
             ) {
               continue;
             }
@@ -905,7 +909,7 @@ export class OpenTravelGeoProvider implements GeoProvider {
 
             norm.distanceKm = distanceKm;
             if (isCommercialCategory) {
-              norm.category = cat === "food" ? "food" : "lodging";
+              norm.category = cat;
               norm.isTouristAttraction = false;
             } else {
               norm.category = classifyTouristCategory(
@@ -954,7 +958,7 @@ export class OpenTravelGeoProvider implements GeoProvider {
 
       for (const page of pages) {
         const coord = page.coordinates?.[0];
-        if (!coord || !Number.isFinite(coord.lat) || !Number.isFinite(coord.lon)) continue;
+        if (!coord || !isValidCoordinate(coord.lat, coord.lon) || (coord.lat === 0 && coord.lon === 0)) continue;
         if (
           NON_TOURIST_WIKI_TITLE_REGEX.test(page.title) ||
           COMMERCIAL_NAME_REGEX.test(page.title)
@@ -1038,10 +1042,25 @@ export class OpenTravelGeoProvider implements GeoProvider {
     const seen = new Set<string>();
 
     const pushCandidate = (candidate: NormalizedPlace) => {
-      if (!matchesDiscoveryCategory(candidate, options.category)) return;
-      if (candidate.distanceKm !== undefined && candidate.distanceKm !== null) {
-        if (candidate.distanceKm > radiusKm * 1.15 + 0.5) return;
+      if (!isValidCoordinate(candidate.latitude, candidate.longitude) || (candidate.latitude === 0 && candidate.longitude === 0)) {
+        return;
       }
+      if (!matchesDiscoveryCategory(candidate, options.category)) return;
+      if (
+        options.countryCode &&
+        candidate.countryCode &&
+        candidate.countryCode.toUpperCase() !== options.countryCode.toUpperCase()
+      ) {
+        return;
+      }
+      const computedDist = roundDistanceKm(
+        options.latitude,
+        options.longitude,
+        candidate.latitude,
+        candidate.longitude
+      );
+      candidate.distanceKm = computedDist;
+      if (computedDist > radiusKm + 0.5) return;
       if (options.queryFilter) {
         const q = options.queryFilter.toLowerCase();
         const hay = `${candidate.name} ${candidate.description || ""} ${candidate.category}`.toLowerCase();

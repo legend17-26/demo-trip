@@ -11,6 +11,9 @@ import {
 } from "@/lib/services/expenseService";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 type TripExpensesRouteContext = {
   params: Promise<{ tripId: string }>;
 };
@@ -42,7 +45,9 @@ export async function GET(
       validatedQuery
     );
 
-    return jsonSuccess(result);
+    return jsonSuccess(result, 200, {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
   } catch (err) {
     return handleApiError(err);
   }

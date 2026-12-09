@@ -15,10 +15,13 @@ import {
 } from "@/lib/hotels/types";
 
 const HOTEL_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes for valid Overpass results
+const HOTEL_STALE_FALLBACK_TTL_MS = 60 * 60 * 1000; // 60 minutes stale fallback during Overpass outages
 const HOTEL_EMPTY_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes for empty results
+const HOTEL_IMAGE_ENRICH_BUDGET_MS = 4500; // Never let slow image lookups stall hotel discovery
 const MAX_CONCURRENT_OVERPASS = 2;
 
 const hotelDiscoveryCache = new GeoTtlCache<HotelDiscoveryResult>(250, HOTEL_CACHE_TTL_MS);
+const staleHotelFallbackCache = new GeoTtlCache<HotelDiscoveryResult>(250, HOTEL_STALE_FALLBACK_TTL_MS);
 const inFlightHotelQueries = new Map<string, Promise<HotelDiscoveryResult>>();
 
 let activeOverpassRequests = 0;
@@ -203,7 +206,7 @@ export async function resolveHotelSearchCenter(input: {
     }
   }
 
-  if (isValidCoordinate(lat, lng)) {
+  if (isValidCoordinate(lat, lng) && !(lat === 0 && lng === 0)) {
     return {
       latitude: lat as number,
       longitude: lng as number,
@@ -261,7 +264,10 @@ export async function resolveHotelSearchCenter(input: {
 export async function discoverHotelsWithOverpass(
   options: HotelDiscoveryOptions
 ): Promise<HotelDiscoveryResult> {
-  if (!isValidCoordinate(options.latitude, options.longitude)) {
+  if (
+    !isValidCoordinate(options.latitude, options.longitude) ||
+    (options.latitude === 0 && options.longitude === 0)
+  ) {
     throw new Error("Invalid coordinates supplied for hotel discovery");
   }
 
@@ -306,6 +312,12 @@ export async function discoverHotelsWithOverpass(
         category,
         limit,
       });
+    } catch (overpassErr) {
+      const staleFallback = staleHotelFallbackCache.get(cacheKey);
+      if (staleFallback && staleFallback.hotels.length > 0) {
+        return { ...staleFallback, cached: true };
+      }
+      throw overpassErr;
     } finally {
       releaseOverpassSlot();
     }
@@ -334,15 +346,20 @@ export async function discoverHotelsWithOverpass(
     }
 
     if (enrichImages && hotels.length > 0) {
-      hotels = await enrichHotelsWithVerifiedImages(
-        hotels,
-        {
-          placeName: options.placeName,
-          countryName: options.countryName,
-          countryCode: options.countryCode,
-        },
-        8
-      );
+      hotels = await Promise.race([
+        enrichHotelsWithVerifiedImages(
+          hotels,
+          {
+            placeName: options.placeName,
+            countryName: options.countryName,
+            countryCode: options.countryCode,
+          },
+          6
+        ),
+        new Promise<NormalizedHotel[]>((resolve) =>
+          setTimeout(() => resolve(hotels), HOTEL_IMAGE_ENRICH_BUDGET_MS)
+        ),
+      ]);
     }
 
     const result: HotelDiscoveryResult = {
@@ -370,6 +387,9 @@ export async function discoverHotelsWithOverpass(
       result,
       hotels.length > 0 ? HOTEL_CACHE_TTL_MS : HOTEL_EMPTY_CACHE_TTL_MS
     );
+    if (hotels.length > 0) {
+      staleHotelFallbackCache.set(cacheKey, result, HOTEL_STALE_FALLBACK_TTL_MS);
+    }
 
     return result;
   })();

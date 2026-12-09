@@ -8,6 +8,9 @@ import {
 } from "@/lib/services/budgetService";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 type TripBudgetRouteContext = {
   params: Promise<{ tripId: string }>;
 };
@@ -27,7 +30,9 @@ export async function GET(req: NextRequest, context: TripBudgetRouteContext) {
       user.id
     );
 
-    return jsonSuccess(budgetSummary);
+    return jsonSuccess(budgetSummary, 200, {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
   } catch (err) {
     return handleApiError(err);
   }

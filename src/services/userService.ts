@@ -1,5 +1,12 @@
 import { prisma } from "@/lib/prisma";
-import { hashPassword, verifyPassword } from "@/lib/auth";
+import {
+  assertSessionConfig,
+  generateSessionToken,
+  hashPassword,
+  hashSessionToken,
+  SESSION_MAX_AGE_SECONDS,
+  verifyPassword,
+} from "@/lib/auth";
 import { RegisterInput } from "@/lib/validation/authSchemas";
 
 export class UserServiceError extends Error {
@@ -14,14 +21,29 @@ export class UserServiceError extends Error {
   }
 }
 
-/**
- * Registers a new user and automatically establishes their default profile record.
- */
-export async function createUser(input: RegisterInput) {
-  const normalizedEmail = input.email.toLowerCase().trim();
-  const normalizedUsername = input.username.trim();
+function mapUniqueConstraintError(err: unknown): UserServiceError | null {
+  if (err && typeof err === "object" && "code" in err && err.code === "P2002") {
+    const target = (err as { meta?: { target?: string[] | string } }).meta?.target;
+    const targetStr = Array.isArray(target) ? target.join(",") : String(target || "");
+    if (targetStr.toLowerCase().includes("email") || String(err).toLowerCase().includes("email")) {
+      return new UserServiceError(
+        "Email is already registered. Please sign in or use a different email.",
+        "EMAIL_ALREADY_EXISTS",
+        409
+      );
+    }
+    if (targetStr.toLowerCase().includes("username") || String(err).toLowerCase().includes("username")) {
+      return new UserServiceError(
+        "Username is already taken. Please choose another.",
+        "USERNAME_ALREADY_EXISTS",
+        409
+      );
+    }
+  }
+  return null;
+}
 
-  // 1. Check for email collision
+async function checkRegistrationUniqueness(normalizedEmail: string, normalizedUsername: string) {
   const existingEmail = await prisma.users.findUnique({
     where: { email: normalizedEmail },
     select: { id: true },
@@ -29,13 +51,12 @@ export async function createUser(input: RegisterInput) {
 
   if (existingEmail) {
     throw new UserServiceError(
-      "An account with this email address already exists",
+      "Email is already registered. Please sign in or use a different email.",
       "EMAIL_ALREADY_EXISTS",
       409
     );
   }
 
-  // 2. Check for username collision (case-insensitive to match login lookup)
   const existingUsername = await prisma.users.findFirst({
     where: { username: { equals: normalizedUsername, mode: "insensitive" } },
     select: { id: true },
@@ -43,17 +64,25 @@ export async function createUser(input: RegisterInput) {
 
   if (existingUsername) {
     throw new UserServiceError(
-      "This username is already taken. Please choose another",
+      "Username is already taken. Please choose another.",
       "USERNAME_ALREADY_EXISTS",
       409
     );
   }
+}
 
-  // 3. Hash password using Argon2id
+/**
+ * Registers a new user and automatically establishes their default profile record.
+ */
+export async function createUser(input: RegisterInput) {
+  const normalizedEmail = input.email.toLowerCase().trim();
+  const normalizedUsername = input.username.trim();
+
+  await checkRegistrationUniqueness(normalizedEmail, normalizedUsername);
+
   const passwordHash = await hashPassword(input.password);
 
   try {
-    // 4. Atomically create user and default profile in a single nested Prisma write
     const user = await prisma.users.create({
       data: {
         fullName: input.name.trim(),
@@ -75,29 +104,101 @@ export async function createUser(input: RegisterInput) {
         username: true,
         email: true,
         createdAt: true,
+        profile: {
+          select: {
+            profileImage: true,
+            preferredCurrency: true,
+            travelPreference: true,
+            preferredTravelStyle: true,
+          },
+        },
       },
     });
 
     return user;
   } catch (err: unknown) {
-    // Gracefully map Prisma unique constraint violations (race condition safety)
-    if (err && typeof err === "object" && "code" in err && err.code === "P2002") {
-      const target = (err as { meta?: { target?: string[] } }).meta?.target || [];
-      if (target.includes("email") || String(err).includes("email")) {
-        throw new UserServiceError(
-          "An account with this email address already exists",
-          "EMAIL_ALREADY_EXISTS",
-          409
-        );
-      }
-      if (target.includes("username") || String(err).includes("username")) {
-        throw new UserServiceError(
-          "This username is already taken. Please choose another",
-          "USERNAME_ALREADY_EXISTS",
-          409
-        );
-      }
-    }
+    const mapped = mapUniqueConstraintError(err);
+    if (mapped) throw mapped;
+    throw err;
+  }
+}
+
+/**
+ * Atomically registers a new user, creates their default profile, and issues
+ * their initial database-backed session in a single Prisma nested write.
+ * Prevents orphaned user records if session persistence fails.
+ */
+export async function createUserWithSession(
+  input: RegisterInput,
+  sessionMeta?: { userAgent?: string; ipAddress?: string }
+) {
+  assertSessionConfig();
+
+  const normalizedEmail = input.email.toLowerCase().trim();
+  const normalizedUsername = input.username.trim();
+
+  await checkRegistrationUniqueness(normalizedEmail, normalizedUsername);
+
+  const passwordHash = await hashPassword(input.password);
+  const rawToken = generateSessionToken();
+  const sessionTokenHash = hashSessionToken(rawToken);
+  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000);
+
+  try {
+    const user = await prisma.users.create({
+      data: {
+        fullName: input.name.trim(),
+        username: normalizedUsername,
+        email: normalizedEmail,
+        passwordHash,
+        profile: {
+          create: {
+            profileImage: "✈️",
+            preferredCurrency: "USD",
+            travelPreference: "moderate",
+            preferredTravelStyle: "balanced",
+          },
+        },
+        sessions: {
+          create: {
+            sessionTokenHash,
+            expiresAt,
+            userAgent: sessionMeta?.userAgent
+              ? sessionMeta.userAgent.substring(0, 255)
+              : null,
+            ipAddress: sessionMeta?.ipAddress
+              ? sessionMeta.ipAddress.substring(0, 45)
+              : null,
+          },
+        },
+      },
+      select: {
+        id: true,
+        fullName: true,
+        username: true,
+        email: true,
+        createdAt: true,
+        profile: {
+          select: {
+            profileImage: true,
+            preferredCurrency: true,
+            travelPreference: true,
+            preferredTravelStyle: true,
+          },
+        },
+      },
+    });
+
+    return {
+      user,
+      session: {
+        rawToken,
+        expiresAt,
+      },
+    };
+  } catch (err: unknown) {
+    const mapped = mapUniqueConstraintError(err);
+    if (mapped) throw mapped;
     throw err;
   }
 }
@@ -123,7 +224,7 @@ export async function authenticateUser(emailOrUsername: string, passwordPlain: s
 
   if (!user) {
     throw new UserServiceError(
-      "Invalid email/username or password",
+      "Invalid email, username, or password",
       "INVALID_CREDENTIALS",
       401
     );
@@ -133,7 +234,7 @@ export async function authenticateUser(emailOrUsername: string, passwordPlain: s
 
   if (!isPasswordValid) {
     throw new UserServiceError(
-      "Invalid email/username or password",
+      "Invalid email, username, or password",
       "INVALID_CREDENTIALS",
       401
     );

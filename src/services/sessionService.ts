@@ -128,15 +128,15 @@ export async function validateSession(
  */
 export async function revokeSession(rawToken: string): Promise<boolean> {
   if (!rawToken) return false;
-  const sessionTokenHash = hashSessionToken(rawToken);
 
   try {
+    const sessionTokenHash = hashSessionToken(rawToken);
     await prisma.sessions.deleteMany({
       where: { sessionTokenHash },
     });
     return true;
   } catch (err) {
-    console.error("Failed to revoke session:", err);
+    console.error("Failed to revoke session:", err instanceof Error ? err.message : "Unknown error");
     return false;
   }
 }

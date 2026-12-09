@@ -426,7 +426,14 @@ async function executeHotelDiscovery(searchOpts) {
         params.set('countryCode', searchOpts.countryCode);
     }
 
-    hotelSearchAbort = new AbortController();
+    const currentAbort = new AbortController();
+    hotelSearchAbort = currentAbort;
+    let didTimeout = false;
+    const requestTimeoutId = setTimeout(() => {
+        didTimeout = true;
+        currentAbort.abort();
+    }, 28000);
+
     if (searchBtn) {
         searchBtn.disabled = true;
         searchBtn.textContent = 'Searching...';
@@ -439,15 +446,20 @@ async function executeHotelDiscovery(searchOpts) {
     try {
         const res = await fetch(`/api/hotels/discover?${params.toString()}`, {
             headers: { Accept: 'application/json' },
-            signal: hotelSearchAbort.signal,
+            signal: currentAbort.signal,
         });
         const payload = await res.json().catch(() => null);
 
         if (!res.ok || !payload?.success) {
+            const errCode = payload?.error?.code || '';
             const errMsg =
                 payload?.error?.message ||
-                `Hotel discovery failed (HTTP ${res.status}). Overpass servers may be busy.`;
-            renderHotelErrorState(viewport, errMsg);
+                (res.status === 504
+                    ? 'OpenStreetMap Overpass timed out for this area. Try a smaller search radius or retry.'
+                    : res.status === 429 || res.status === 503
+                      ? 'OpenStreetMap Overpass servers are temporarily busy. Please wait a moment and retry.'
+                      : `Hotel discovery failed (HTTP ${res.status}). Overpass servers may be busy.`);
+            renderHotelErrorState(viewport, errMsg, { canShrinkRadius: Number(radiusKm) > 2 && (res.status === 504 || errCode === 'OVERPASS_TIMEOUT') });
             if (summaryEl) summaryEl.textContent = 'Hotel discovery request failed.';
             currentDiscoveredHotels = [];
             syncHotelMapMarkers([]);
@@ -455,10 +467,30 @@ async function executeHotelDiscovery(searchOpts) {
         }
 
         const data = payload.data;
-        const hotels = Array.isArray(data?.hotels) ? data.hotels : [];
+        const rawHotels = Array.isArray(data?.hotels) ? data.hotels : [];
+        const hotels = rawHotels.filter(
+            (h) =>
+                h &&
+                typeof h.name === 'string' &&
+                h.name.trim().length > 0 &&
+                window.TripUI?.isValidCoordinate(h.latitude, h.longitude)
+        );
         currentDiscoveredHotels = hotels;
         currentSearchCenter = data?.center || null;
         selectedHotelId = null;
+
+        // Preserve destination query in URL for clean page refresh
+        try {
+            const url = new URL(window.location.href);
+            if (searchOpts.q) url.searchParams.set('dest', String(searchOpts.q).trim());
+            if (data?.center && window.TripUI?.isValidCoordinate(data.center.latitude, data.center.longitude)) {
+                url.searchParams.set('lat', Number(data.center.latitude).toFixed(5));
+                url.searchParams.set('lng', Number(data.center.longitude).toFixed(5));
+            }
+            window.history.replaceState({}, '', url.toString());
+        } catch {
+            // Ignore history restrictions
+        }
 
         const centerName = data?.center?.placeName || searchOpts.q || 'Selected area';
         const catText = category === 'hotel' ? 'hotel' : category === 'all' ? 'accommodation' : category.replace('_', ' ');
@@ -477,7 +509,17 @@ async function executeHotelDiscovery(searchOpts) {
         renderHotelCards(viewport, hotels, centerName, data?.center || null);
         syncHotelMapMarkers(hotels, data?.center || null);
     } catch (err) {
-        if (err.name === 'AbortError') return;
+        if (err.name === 'AbortError') {
+            if (didTimeout && hotelSearchAbort === currentAbort) {
+                renderHotelErrorState(
+                    viewport,
+                    'Hotel search timed out while waiting for OpenStreetMap Overpass. Try a smaller search radius or retry.',
+                    { canShrinkRadius: Number(radiusKm) > 2 }
+                );
+                if (summaryEl) summaryEl.textContent = 'Hotel discovery timed out.';
+            }
+            return;
+        }
         renderHotelErrorState(
             viewport,
             'Network error while contacting OpenStreetMap Overpass API. Please check your connection and retry.'
@@ -486,11 +528,14 @@ async function executeHotelDiscovery(searchOpts) {
         currentDiscoveredHotels = [];
         syncHotelMapMarkers([]);
     } finally {
-        if (searchBtn) {
-            searchBtn.disabled = false;
-            searchBtn.textContent = 'Search Hotels';
+        clearTimeout(requestTimeoutId);
+        if (hotelSearchAbort === currentAbort) {
+            if (searchBtn) {
+                searchBtn.disabled = false;
+                searchBtn.textContent = 'Search Hotels';
+            }
+            hotelSearchAbort = null;
         }
-        hotelSearchAbort = null;
     }
 }
 
@@ -511,7 +556,7 @@ function renderHotelLoadingState(viewport) {
     }
 }
 
-function renderHotelErrorState(viewport, message) {
+function renderHotelErrorState(viewport, message, opts = {}) {
     viewport.innerHTML = '';
     const box = document.createElement('div');
     box.className = 'hotel-state-box';
@@ -524,15 +569,33 @@ function renderHotelErrorState(viewport, message) {
     msg.style.cssText = 'color:var(--text-light); max-width:520px; margin:0 auto 1.15rem; font-size:0.9rem;';
     msg.textContent = message;
 
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex; justify-content:center; gap:0.65rem; flex-wrap:wrap;';
+
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
     retryBtn.className = 'tp-btn tp-btn-primary';
     retryBtn.textContent = 'Retry Search';
     retryBtn.addEventListener('click', () => triggerHotelRefetch());
+    btnRow.appendChild(retryBtn);
+
+    if (opts.canShrinkRadius) {
+        const shrinkBtn = document.createElement('button');
+        shrinkBtn.type = 'button';
+        shrinkBtn.className = 'tp-btn';
+        shrinkBtn.style.cssText = 'border:1px solid var(--border-strong); background:var(--white); color:var(--tp-navy);';
+        shrinkBtn.textContent = 'Try 2 km Radius';
+        shrinkBtn.addEventListener('click', () => {
+            const radSel = document.getElementById('hotel-radius-select');
+            if (radSel) radSel.value = '2';
+            triggerHotelRefetch();
+        });
+        btnRow.appendChild(shrinkBtn);
+    }
 
     box.appendChild(title);
     box.appendChild(msg);
-    box.appendChild(retryBtn);
+    box.appendChild(btnRow);
     viewport.appendChild(box);
 }
 

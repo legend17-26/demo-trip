@@ -11,6 +11,9 @@ import {
 } from "@/lib/services/expenseService";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 type ExpenseRouteContext = {
   params: Promise<{ expenseId: string }>;
 };
@@ -27,7 +30,9 @@ export async function GET(req: NextRequest, context: ExpenseRouteContext) {
 
     const expense = await getExpenseByIdForUser(validExpenseId, user.id);
 
-    return jsonSuccess({ expense });
+    return jsonSuccess({ expense }, 200, {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
   } catch (err) {
     return handleApiError(err);
   }

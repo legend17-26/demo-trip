@@ -8,8 +8,9 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
     <style>
         .market-hero {
+            position: relative;
             margin-top: 0;
-            padding: 3.25rem 0 2.75rem;
+            padding: calc(var(--nav-height) + 2.5rem) 0 3rem;
             background:
                 linear-gradient(125deg, rgba(16, 42, 67, 0.92) 0%, rgba(24, 59, 86, 0.84) 70%, rgba(16, 42, 67, 0.92) 100%),
                 url('https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1800&q=80'),
@@ -530,7 +531,7 @@
         }
 
         .deal-price-tag {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-family: var(--font-heading);
             font-size: 1.45rem;
             font-weight: 800;
             color: var(--accent-hover);
@@ -592,29 +593,28 @@
 </head>
 <body>
 
-    <nav class="navbar" aria-label="Main navigation">
-        <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
-            <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
-        </a>
-        <ul class="nav-links">
-            <li><a href="index.html">Home</a></li>
-            <li><a href="search.html">Destinations</a></li>
-            <li><a href="budget.html">Budget</a></li>
-            <li><a href="recommendations.html" class="active">Hotels &amp; Flights</a></li>
-            <li><a href="map.html">Map</a></li>
-            <li><a href="profile.html">Profile</a></li>
-        </ul>
-        <div class="nav-auth">
-            <a href="login.html" class="btn-login">Login</a>
-            <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
-        </div>
-    </nav>
-
     <header class="market-hero">
+        <nav class="navbar navbar-transparent" aria-label="Main navigation">
+            <a href="index.html" class="logo tp-wordmark" aria-label="TripPlanner Home">
+                <span class="tp-wordmark-primary">Trip</span><span class="tp-wordmark-accent">Planner</span>
+            </a>
+            <ul class="nav-links">
+                <li><a href="index.html">Home</a></li>
+                <li><a href="search.html">Destinations</a></li>
+                <li><a href="budget.html">Budget</a></li>
+                <li><a href="recommendations.html" class="active">Hotels &amp; Flights</a></li>
+                <li><a href="map.html">Map</a></li>
+                <li><a href="profile.html">Profile</a></li>
+            </ul>
+            <div class="nav-auth">
+                <a href="login.html" class="btn-login">Login</a>
+                <a href="login.html?signup=true" class="btn-signup">Sign Up</a>
+            </div>
+        </nav>
+
         <div class="tp-container">
-            <span class="tp-eyebrow" style="background:rgba(255,255,255,0.16); color:#FFB074;">OpenStreetMap Hotel Discovery · Global Stays &amp; Routes</span>
             <h1 style="font-size:var(--fs-page-title); color:#ffffff; margin-bottom:0.6rem;">Discover Real Hotels Worldwide</h1>
-            <p style="color:#E2ECF5; max-width:660px; margin:0 auto; font-size:1.02rem;">Search real accommodations mapped on OpenStreetMap, inspect verified locations and details on an interactive map, and visit official hotel websites directly.</p>
+            <p style="color:#E2ECF5; max-width:640px; margin:0 auto; font-size:1.02rem;">Search accommodations mapped on OpenStreetMap, inspect verified locations on the map, and visit official hotel websites directly.</p>
         </div>
     </header>
 

@@ -681,40 +681,34 @@ function initHeroDestinationAutocomplete() {
             const query = input.value.trim();
             if (!query) return;
 
-            // 1. If user explicitly selected a place and hasn't edited the input, use it directly
+            // 1. If user explicitly selected a place and hasn't edited the input, use its exact coordinates
             if (selectedPlace && query === selectedPlaceLabel) {
                 navigateWithSelectedPlace(selectedPlace);
                 return;
             }
 
-            // 2. If user highlighted an option via keyboard, select it
+            // 2. If user highlighted a suggestion via keyboard, use its exact coordinates
             if (dropdown.style.display !== 'none' && activeIndex >= 0 && currentSuggestions[activeIndex]) {
                 navigateWithSelectedPlace(currentSuggestions[activeIndex]);
                 return;
             }
 
-            // 3. Ensure we have fresh suggestions for the current input
-            let suggestions = currentSuggestions;
-            if (query.toLowerCase() !== currentQueryText.toLowerCase() || suggestions.length === 0) {
-                suggestions = await fetchSuggestions(query, {
-                    worldwide: isWorldwideMode,
-                    bypassDebounce: true,
-                    ambiguityPrompt: true,
-                });
-            }
-
-            // 4. If exactly 1 unambiguous match exists, navigate with its exact coordinates
-            if (suggestions.length === 1) {
-                navigateWithSelectedPlace(suggestions[0]);
+            // 3. If an unambiguous single suggestion is already loaded for this query, navigate with its coordinates
+            if (
+                query.toLowerCase() === currentQueryText.toLowerCase() &&
+                currentSuggestions.length === 1
+            ) {
+                navigateWithSelectedPlace(currentSuggestions[0]);
                 return;
             }
 
-            // 5. Multiple suggestions -> require explicit user selection instead of silently picking result #0
-            if (suggestions.length > 1) {
-                renderPlaces(suggestions, query, currentScope, true);
-                setHighlight(0, false);
-                input.focus();
+            // 4. Single-action search: navigate directly to Destinations with the query so it executes immediately
+            closeDropdown();
+            const params = new URLSearchParams({ query });
+            if (isWorldwideMode) {
+                params.set('worldwide', 'true');
             }
+            window.location.href = `search.html?${params.toString()}`;
         },
     };
 }

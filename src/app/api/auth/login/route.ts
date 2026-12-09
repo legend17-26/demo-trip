@@ -1,29 +1,42 @@
 import { NextRequest } from "next/server";
 import { loginSchema } from "@/lib/validation/authSchemas";
 import { authenticateUser } from "@/lib/services/userService";
-import { createSession } from "@/lib/services/sessionService";
+import { createSession, revokeSession } from "@/lib/services/sessionService";
 import {
-  createSessionCookie,
+  assertSessionConfig,
+  extractSessionToken,
   isSecureCookie,
   getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
 } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/authGuard";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await parseJsonBody(req);
     const validatedData = loginSchema.parse(body);
 
-    // 1. Authenticate credentials
+    assertSessionConfig();
+
+    // 1. Authenticate credentials with Argon2id
     const user = await authenticateUser(
       validatedData.emailOrUsername,
       validatedData.password
     );
 
-    // 2. Issue secure database session
+    // 2. Rotate any existing browser session token to prevent duplicate/stale sessions
+    const priorToken =
+      req.cookies.get(SESSION_COOKIE_NAME)?.value ||
+      extractSessionToken(req.headers.get("cookie"));
+    if (priorToken) {
+      await revokeSession(priorToken);
+    }
+
+    // 3. Issue secure database session
     const userAgent = req.headers.get("user-agent") || undefined;
     const ipAddress =
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined;
@@ -34,9 +47,8 @@ export async function POST(req: NextRequest) {
       ipAddress
     );
 
-    // 3. Set HttpOnly session cookie
+    // 4. Set HttpOnly session cookie (single canonical Set-Cookie header)
     const isSecure = isSecureCookie(req);
-    const cookieHeader = createSessionCookie(rawToken, expiresAt, isSecure);
 
     const response = jsonSuccess(
       {
@@ -51,7 +63,7 @@ export async function POST(req: NextRequest) {
       },
       200,
       {
-        "Set-Cookie": cookieHeader,
+        "Cache-Control": "no-store, no-cache, must-revalidate",
       }
     );
 

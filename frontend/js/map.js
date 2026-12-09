@@ -17,10 +17,36 @@ let CURRENT_MAP_OFFSET = 0;
 let CURRENT_MAP_HAS_MORE = false;
 let CURRENT_MAP_PLACES = [];
 let CURRENT_SELECTED_ANCHOR = null;
-let CURRENT_MAP_CENTER = { latitude: 35.6762, longitude: 139.6503, placeName: 'Tokyo', country: 'Japan' };
+let CURRENT_MAP_CENTER = { latitude: 35.6762, longitude: 139.6503, placeName: 'Tokyo', country: 'Japan', countryCode: 'JP' };
 let MAP_GEOLOCATION_PENDING = false;
+let MAP_DISCOVER_SEQ = 0;
+let MAP_DISCOVER_ABORT = null;
 
 const MAP_PAGE_LIMIT = 18;
+
+function getZoomForPlaceType(place) {
+    const t = String(place?.placeType || place?.category || '').toLowerCase();
+    if (t === 'country') return 5;
+    if (t === 'state' || t === 'region') return 9;
+    if (t === 'city') return 12;
+    return 14;
+}
+
+function syncMapUrlParams(center) {
+    if (!center || !window.TripUI?.isValidCoordinate(center.latitude, center.longitude)) return;
+    try {
+        const url = new URL(window.location.href);
+        url.search = '';
+        url.searchParams.set('lat', Number(center.latitude).toFixed(5));
+        url.searchParams.set('lng', Number(center.longitude).toFixed(5));
+        if (center.placeName) url.searchParams.set('city', center.placeName);
+        if (center.country) url.searchParams.set('country', center.country);
+        if (center.countryCode) url.searchParams.set('countryCode', center.countryCode);
+        window.history.replaceState({}, '', url.toString());
+    } catch {
+        // Ignore history restriction
+    }
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
     if (window.TripUI) {
@@ -35,7 +61,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const modeParam = params.get('mode');
     const latParam = params.get('lat');
     const lngParam = params.get('lng');
-    const cityParam = params.get('city') || params.get('q');
+    const cityParam = params.get('city') || params.get('q') || params.get('dest');
+    const countryParam = params.get('country') || '';
+    const countryCodeParam = (params.get('countryCode') || '').trim().toUpperCase();
+    const addressParam = params.get('address') || '';
 
     if (tripIdParam) {
         await loadSavedTripOnMap(tripIdParam);
@@ -46,22 +75,28 @@ document.addEventListener('DOMContentLoaded', async () => {
             latitude: Number(latParam),
             longitude: Number(lngParam),
             placeName: cityParam || 'Selected Place',
-            country: ''
+            country: countryParam,
+            countryCode: countryCodeParam
         };
         if (cityParam) {
             const inputEl = document.getElementById('map-search-query');
-            if (inputEl) inputEl.value = cityParam;
+            if (inputEl) inputEl.value = [cityParam, countryParam].filter(Boolean).join(', ');
         }
         const ll = window.TripUI.toLeafletLatLng(CURRENT_MAP_CENTER.latitude, CURRENT_MAP_CENTER.longitude);
-        if (ll) LEAFLET_MAP_INSTANCE?.setView(ll, 13);
+        if (ll) LEAFLET_MAP_INSTANCE?.setView(ll, 14);
         placeSelectedDestinationMarker({
             name: CURRENT_MAP_CENTER.placeName,
             latitude: CURRENT_MAP_CENTER.latitude,
             longitude: CURRENT_MAP_CENTER.longitude,
-            formattedAddress: CURRENT_MAP_CENTER.placeName,
+            formattedAddress: addressParam || [cityParam, countryParam].filter(Boolean).join(', '),
             category: 'destination',
+        }, true);
+        setMapLocationStatus({
+            variant: 'success',
+            title: CURRENT_MAP_CENTER.placeName,
+            detail: addressParam || [cityParam, countryParam].filter(Boolean).join(', ') || `${CURRENT_MAP_CENTER.latitude.toFixed(4)}, ${CURRENT_MAP_CENTER.longitude.toFixed(4)}`,
         });
-        await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
+        await discoverAtCenter(CURRENT_MAP_CENTER, null, false, { preserveCenter: true });
     } else if (cityParam) {
         const inputEl = document.getElementById('map-search-query');
         if (inputEl) inputEl.value = cityParam;
@@ -78,21 +113,22 @@ document.addEventListener('DOMContentLoaded', async () => {
                 longitude: storedDest.longitude,
                 placeName: storedDest.name,
                 country: storedDest.country || '',
+                countryCode: storedDest.countryCode || '',
             };
             const inputEl = document.getElementById('map-search-query');
             if (inputEl) inputEl.value = label;
             const ll = window.TripUI.toLeafletLatLng(storedDest.latitude, storedDest.longitude);
-            if (ll) LEAFLET_MAP_INSTANCE?.setView(ll, 12);
+            if (ll) LEAFLET_MAP_INSTANCE?.setView(ll, getZoomForPlaceType(storedDest));
             placeSelectedDestinationMarker({
                 name: label,
                 latitude: storedDest.latitude,
                 longitude: storedDest.longitude,
                 formattedAddress: storedDest.formattedAddress || label,
                 category: storedDest.placeType || storedDest.category || 'destination',
-            });
-            await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
+            }, false);
+            await discoverAtCenter(CURRENT_MAP_CENTER, null, false, { preserveCenter: true });
         } else {
-            await discoverAtCenter(CURRENT_MAP_CENTER, null, false);
+            await discoverAtCenter(CURRENT_MAP_CENTER, null, false, { preserveCenter: true });
         }
     }
 });
@@ -193,7 +229,7 @@ function clearGpsLocationOverlay() {
     }
 }
 
-function placeSelectedDestinationMarker(place) {
+function placeSelectedDestinationMarker(place, openPopupImmediately = false) {
     if (!LEAFLET_MAP_INSTANCE || !place) return;
     const latLng = window.TripUI?.toLeafletLatLng(place.latitude, place.longitude);
     if (!latLng) return;
@@ -213,11 +249,14 @@ function placeSelectedDestinationMarker(place) {
     SELECTED_DESTINATION_MARKER.bindPopup(`
         <div style="font-family:inherit; min-width:200px; max-width:250px;">
             <span style="display:inline-block; font-size:0.7rem; font-weight:700; text-transform:uppercase; color:#c2410c; background:#ffedd5; padding:0.15rem 0.45rem; border-radius:999px; margin-bottom:0.35rem;">Selected Destination</span>
-            <h4 style="margin:0 0 0.25rem; color:#0b2545; font-size:0.95rem;">${esc(place.name)}</h4>
+            <h4 style="margin:0 0 0.25rem; color:#102A43; font-size:0.95rem;">${esc(place.name)}</h4>
             ${place.formattedAddress ? `<p style="margin:0 0 0.3rem; font-size:0.78rem; color:#475569;">${esc(place.formattedAddress)}</p>` : ''}
             <div style="font-size:0.72rem; color:#64748b;">${latLng[0].toFixed(5)}, ${latLng[1].toFixed(5)}</div>
         </div>
     `);
+    if (openPopupImmediately) {
+        SELECTED_DESTINATION_MARKER.openPopup();
+    }
 }
 
 function placeGpsLocationMarker(reading, resolvedAddress) {
@@ -494,18 +533,21 @@ async function focusPlaceOnMap(place) {
         countryCode: place.countryCode || ''
     };
 
+    window.TripUI?.setSelectedDestination?.(place);
+    syncMapUrlParams(CURRENT_MAP_CENTER);
+
     if (LEAFLET_MAP_INSTANCE) {
-        LEAFLET_MAP_INSTANCE.setView(latLng, 13);
+        LEAFLET_MAP_INSTANCE.setView(latLng, getZoomForPlaceType(place));
     }
 
-    placeSelectedDestinationMarker(place);
+    placeSelectedDestinationMarker(place, true);
     setMapLocationStatus({
         variant: 'success',
         title: place.name,
         detail: place.formattedAddress || `${latLng[0].toFixed(4)}, ${latLng[1].toFixed(4)}`,
     });
 
-    await discoverAtCenter(CURRENT_MAP_CENTER, place, false);
+    await discoverAtCenter(CURRENT_MAP_CENTER, place, false, { preserveCenter: true });
 }
 
 function mapLayerToDiscoverCategory(layerKey) {
@@ -565,8 +607,9 @@ async function loadMoreMapPlaces() {
     await discoverAtCenter(CURRENT_MAP_CENTER, CURRENT_SELECTED_ANCHOR, true);
 }
 
-async function discoverAtCenter(center, anchorPlace = null, append = false) {
+async function discoverAtCenter(center, anchorPlace = null, append = false, opts = {}) {
     const feed = document.getElementById('discovered-places-feed');
+    const preserveCenter = Boolean(opts.preserveCenter);
     if (!append) {
         CURRENT_MAP_OFFSET = 0;
         CURRENT_MAP_PLACES = [];
@@ -578,6 +621,13 @@ async function discoverAtCenter(center, anchorPlace = null, append = false) {
         if (feed) feed.innerHTML = '<div class="tp-empty-state">Invalid coordinates for area discovery.</div>';
         return;
     }
+
+    if (MAP_DISCOVER_ABORT) {
+        MAP_DISCOVER_ABORT.abort();
+        MAP_DISCOVER_ABORT = null;
+    }
+    const seq = ++MAP_DISCOVER_SEQ;
+    MAP_DISCOVER_ABORT = new AbortController();
 
     try {
         const params = new URLSearchParams({
@@ -592,10 +642,29 @@ async function discoverAtCenter(center, anchorPlace = null, append = false) {
         if (center.placeName) params.set('placeName', center.placeName);
         if (center.countryCode) params.set('countryCode', center.countryCode);
 
-        const res = await window.TripUI.apiFetch(`/api/geo/discover?${params.toString()}`);
-        const incoming = (res.data?.places || []).filter((p) =>
-            window.TripUI.isValidCoordinate(p.latitude, p.longitude)
-        );
+        const res = await window.TripUI.apiFetch(`/api/geo/discover?${params.toString()}`, {
+            signal: MAP_DISCOVER_ABORT.signal,
+        });
+        if (seq !== MAP_DISCOVER_SEQ) return;
+
+        const maxDistKm = CURRENT_MAP_RADIUS_KM + 0.5;
+        const incoming = (res.data?.places || []).filter((p) => {
+            if (!window.TripUI.isValidCoordinate(p.latitude, p.longitude)) return false;
+            if (
+                center.countryCode &&
+                p.countryCode &&
+                p.countryCode.toUpperCase() !== center.countryCode.toUpperCase()
+            ) {
+                return false;
+            }
+            const dist = window.TripUI.calculateDistanceKm(
+                center.latitude,
+                center.longitude,
+                p.latitude,
+                p.longitude
+            );
+            return dist !== null && dist <= maxDistKm;
+        });
         CURRENT_MAP_HAS_MORE = Boolean(res.data?.hasMore);
         CURRENT_MAP_OFFSET += incoming.length;
 
@@ -608,28 +677,30 @@ async function discoverAtCenter(center, anchorPlace = null, append = false) {
             return true;
         });
 
-        // Compute distance from current center if provider omitted it
+        // Compute distance from current center accurately
         const normalizedIncoming = dedupedIncoming.map((p) => ({
             ...p,
-            distanceKm:
-                typeof p.distanceKm === 'number' && Number.isFinite(p.distanceKm)
-                    ? p.distanceKm
-                    : window.TripUI.calculateDistanceKm(center.latitude, center.longitude, p.latitude, p.longitude),
+            distanceKm: window.TripUI.calculateDistanceKm(center.latitude, center.longitude, p.latitude, p.longitude),
         }));
 
         CURRENT_MAP_PLACES = append
             ? [...CURRENT_MAP_PLACES, ...normalizedIncoming]
             : normalizedIncoming;
 
-        renderMapMarkersAndFeed(CURRENT_MAP_PLACES, false, !append);
+        renderMapMarkersAndFeed(CURRENT_MAP_PLACES, false, !append && !preserveCenter);
         updateLoadMoreVisibility();
     } catch (err) {
+        if (err?.name === 'AbortError' || seq !== MAP_DISCOVER_SEQ) return;
         CURRENT_MAP_HAS_MORE = false;
         updateLoadMoreVisibility();
         if (!append && feed) {
             feed.innerHTML = '<div class="tp-empty-state">Nearby places are currently unavailable. Please try again or adjust the search radius.</div>';
         }
         window.TripUI?.showToast(err.message || 'Discovery request failed.', 'error');
+    } finally {
+        if (seq === MAP_DISCOVER_SEQ) {
+            MAP_DISCOVER_ABORT = null;
+        }
     }
 }
 
@@ -855,6 +926,11 @@ function renderMapMarkersAndFeed(places, connectAsRoute = false, shouldFitBounds
                 card.classList.add('is-selected');
                 LEAFLET_MAP_INSTANCE.setView(latLng, 15);
                 markerPinInstance.openPopup();
+            });
+            markerPinInstance.on('click', () => {
+                feed.querySelectorAll('.place-item-card.is-selected').forEach((c) => c.classList.remove('is-selected'));
+                card.classList.add('is-selected');
+                card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             });
             feed.appendChild(card);
         }

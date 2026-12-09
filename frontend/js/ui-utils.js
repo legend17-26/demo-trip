@@ -131,23 +131,57 @@
         return d.toISOString().slice(0, 10);
     }
 
+    const SAFE_INTERNAL_REDIRECT_PAGES = new Set([
+        "/",
+        "/index.html",
+        "/planner.html",
+        "/profile.html",
+        "/budget.html",
+        "/search.html",
+        "/map.html",
+        "/recommendations.html",
+        "/chatbot.html"
+    ]);
+
     function getSafeRedirect(rawRedirect, fallback = "profile.html") {
         if (!rawRedirect || typeof rawRedirect !== "string") return fallback;
         const trimmed = rawRedirect.trim();
+        if (!trimmed) return fallback;
+
+        // Reject control characters, backslashes, protocol-relative URLs, or any URI scheme
         if (
-            trimmed.startsWith("http://") ||
-            trimmed.startsWith("https://") ||
+            /[\u0000-\u001F\u007F\\]/.test(trimmed) ||
             trimmed.startsWith("//") ||
-            trimmed.toLowerCase().startsWith("javascript:") ||
-            trimmed.toLowerCase().startsWith("data:")
+            /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
         ) {
             return fallback;
         }
-        const cleaned = trimmed.replace(/^\/+/, "");
-        if (!/^[a-zA-Z0-9_./?=&-]+$/.test(cleaned)) {
+
+        // Reject path traversal attempts before URL normalization
+        const pathBeforeQuery = trimmed.split(/[?#]/)[0];
+        if (/(^|\/)\.\.(\/|$)/.test(pathBeforeQuery)) {
             return fallback;
         }
-        return cleaned || fallback;
+
+        try {
+            const baseOrigin = "https://tripplanner.local";
+            const candidate = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+            const parsed = new URL(candidate, baseOrigin);
+
+            if (parsed.origin !== baseOrigin) {
+                return fallback;
+            }
+
+            const normalizedPath = parsed.pathname;
+            if (!SAFE_INTERNAL_REDIRECT_PAGES.has(normalizedPath)) {
+                return fallback;
+            }
+
+            const relativePath = normalizedPath === "/" ? "index.html" : normalizedPath.replace(/^\/+/, "");
+            return `${relativePath}${parsed.search}${parsed.hash}` || fallback;
+        } catch {
+            return fallback;
+        }
     }
 
     function extractApiError(result, fallbackMessage) {
@@ -320,8 +354,7 @@
         const navLinks = document.querySelector(".nav-links");
         if (!navbar || !navLinks) return;
 
-        // Homepage has its own transparent hero navbar controls in app.js
-        if (navbar.classList.contains("navbar-transparent")) return;
+        // Skip if page already embeds its own custom mobile toggle (e.g. homepage)
         if (navbar.querySelector(".nav-mobile-toggle")) return;
 
         const toggleBtn = document.createElement("button");
@@ -1247,16 +1280,26 @@
     // -------------------------------------------------------------------------
 
     function isValidCoordinate(lat, lng) {
+        if (lat === null || lat === undefined || lng === null || lng === undefined || lat === "" || lng === "") {
+            return false;
+        }
         const latNum = typeof lat === "number" ? lat : Number(lat);
         const lngNum = typeof lng === "number" ? lng : Number(lng);
-        return (
-            Number.isFinite(latNum) &&
-            Number.isFinite(lngNum) &&
-            latNum >= -90 &&
-            latNum <= 90 &&
-            lngNum >= -180 &&
-            lngNum <= 180
-        );
+        if (
+            !Number.isFinite(latNum) ||
+            !Number.isFinite(lngNum) ||
+            latNum < -90 ||
+            latNum > 90 ||
+            lngNum < -180 ||
+            lngNum > 180
+        ) {
+            return false;
+        }
+        // Reject Null Island (0, 0) placeholder coordinates returned by broken records
+        if (latNum === 0 && lngNum === 0) {
+            return false;
+        }
+        return true;
     }
 
     /**

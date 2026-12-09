@@ -16,7 +16,9 @@ const colorPalette = {
 let budgetUser = null;
 let activeBudgetTripId = null;
 let activeBudgetCurrency = 'USD';
+let serverTripCurrency = 'USD';
 let activeBudgetPayload = null;
+let activeTripExpenses = [];
 let isSavingBudget = false;
 let isSavingExpense = false;
 
@@ -28,6 +30,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!budgetUser) {
         const authBanner = document.getElementById('budget-auth-banner');
         if (authBanner) authBanner.style.display = 'block';
+        syncCurrencyLabels(activeBudgetCurrency);
         calculateFinancials();
         return;
     }
@@ -43,9 +46,12 @@ async function initializeAuthenticatedBudgetWorkspace() {
     const breakdownWrap = document.getElementById('category-breakdown-wrapper');
 
     if (tripBar) tripBar.style.display = 'flex';
-    if (saveBudgetBtn) saveBudgetBtn.style.display = 'inline-flex';
+    if (saveBudgetBtn) {
+        saveBudgetBtn.style.display = 'inline-flex';
+        saveBudgetBtn.disabled = false;
+    }
     if (modePill) {
-        modePill.textContent = 'Synced with Database';
+        modePill.textContent = 'Trip Synced';
         modePill.className = 'tp-badge tp-badge-active';
     }
     if (ledgerSection) ledgerSection.style.display = 'block';
@@ -66,11 +72,12 @@ async function initializeAuthenticatedBudgetWorkspace() {
             selectEl.appendChild(opt);
             window.TripUI.showBanner(
                 'budget-feedback-banner',
-                'Create a trip in AI Planner first to save trip budgets and track real expenses.',
+                'Create a trip in the Trip Planner first to save trip budgets and track real expenses.',
                 'info'
             );
             if (saveBudgetBtn) saveBudgetBtn.disabled = true;
             if (ledgerSection) ledgerSection.style.display = 'none';
+            if (breakdownWrap) breakdownWrap.style.display = 'none';
             calculateFinancials();
             return;
         }
@@ -101,18 +108,57 @@ async function handleBudgetTripChange(tripId) {
     window.TripUI.clearBanner('budget-feedback-banner');
     resetExpenseForm();
     if (!tripId) return;
+    try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tripId', tripId);
+        window.history.replaceState({}, '', url.toString());
+    } catch {
+        // Ignore history restrictions
+    }
     await loadTripBudgetAndExpenses(tripId);
 }
 
 function handleBudgetCurrencyChange(newCurrency) {
-    activeBudgetCurrency = (newCurrency || 'USD').toUpperCase();
+    const nextCode = (newCurrency || 'USD').toUpperCase();
+
+    if (budgetUser && activeBudgetTripId) {
+        const hasRecordedExpenses =
+            activeTripExpenses.length > 0 ||
+            (activeBudgetPayload?.actualSpending?.expenseCount || 0) > 0;
+
+        if (hasRecordedExpenses && nextCode !== serverTripCurrency) {
+            const currSelect = document.getElementById('budget-currency-select');
+            if (currSelect) currSelect.value = serverTripCurrency;
+            window.TripUI?.showBanner(
+                'budget-feedback-banner',
+                `This trip already has expenses recorded in ${serverTripCurrency}. Delete or keep expenses in ${serverTripCurrency} to maintain accurate totals.`,
+                'warning'
+            );
+            return;
+        }
+
+        activeBudgetCurrency = nextCode;
+        syncCurrencyLabels(activeBudgetCurrency);
+        renderExpensesList(activeTripExpenses);
+        if (activeBudgetPayload) {
+            renderBackendBudgetMetrics({
+                ...activeBudgetPayload,
+                currency: activeBudgetCurrency,
+            });
+        }
+        if (nextCode !== serverTripCurrency) {
+            window.TripUI?.showBanner(
+                'budget-feedback-banner',
+                `Currency changed to ${activeBudgetCurrency}. Click "Save Budget Allocations" to apply it to this trip.`,
+                'info'
+            );
+        }
+        return;
+    }
+
+    activeBudgetCurrency = nextCode;
     syncCurrencyLabels(activeBudgetCurrency);
-    if (typeof calculateFinancials === 'function') {
-        calculateFinancials();
-    }
-    if (typeof renderExpensesList === 'function') {
-        renderExpensesList();
-    }
+    calculateFinancials();
 }
 
 function syncCurrencyLabels(currency) {
@@ -121,7 +167,7 @@ function syncCurrencyLabels(currency) {
         el.textContent = code;
     });
     const expBadge = document.getElementById('expense-currency-badge');
-    if (expBadge) expBadge.textContent = code;
+    if (expBadge) expBadge.textContent = budgetUser && activeBudgetTripId ? serverTripCurrency : code;
 
     const decimals = window.TripUI ? window.TripUI.getCurrencyDecimals(code) : 2;
     const stepVal = decimals === 0 ? '1' : decimals === 3 ? '0.001' : '0.01';
@@ -131,6 +177,13 @@ function syncCurrencyLabels(currency) {
 
 async function loadTripBudgetAndExpenses(tripId) {
     activeBudgetTripId = tripId;
+
+    const saveBudgetBtn = document.getElementById('btn-save-budget');
+    const ledgerSection = document.getElementById('expenses-ledger-section');
+    const breakdownWrap = document.getElementById('category-breakdown-wrapper');
+    if (saveBudgetBtn) saveBudgetBtn.disabled = false;
+    if (ledgerSection) ledgerSection.style.display = 'block';
+    if (breakdownWrap) breakdownWrap.style.display = 'block';
 
     const plannerLink = document.getElementById('budget-open-planner-link');
     if (plannerLink) {
@@ -146,6 +199,7 @@ async function loadTripBudgetAndExpenses(tripId) {
         const data = budgetRes.data;
         activeBudgetPayload = data;
         activeBudgetCurrency = (data.currency || 'USD').toUpperCase();
+        serverTripCurrency = activeBudgetCurrency;
 
         const currSelect = document.getElementById('budget-currency-select');
         if (currSelect) currSelect.value = activeBudgetCurrency;
@@ -172,7 +226,7 @@ async function loadTripBudgetAndExpenses(tripId) {
 }
 
 function renderBackendBudgetMetrics(data) {
-    const currency = data.currency || 'USD';
+    const currency = data.currency || activeBudgetCurrency || 'USD';
     const summary = data.summary;
     const actualByCategory = data.actualSpending?.byCategory || {};
     const alloc = data.allocatedBudget || {};
@@ -298,24 +352,61 @@ function renderCategoryBreakdownTable(byCategory, currency) {
     });
 }
 
+function getAllocationInputsSum() {
+    const ids = ['exp-hotel', 'exp-flight', 'exp-food', 'exp-transport', 'exp-activities', 'exp-shopping', 'exp-extra'];
+    return ids.reduce((acc, id) => {
+        const v = parseFloat(document.getElementById(id)?.value);
+        return acc + (Number.isFinite(v) && v > 0 ? v : 0);
+    }, 0);
+}
+
+function updateAuthenticatedAllocationPreview(previewTotalCap) {
+    if (!activeBudgetPayload) return;
+    const actualSpent = Number(activeBudgetPayload.summary?.totalActualExpenses ?? 0);
+    const remaining = previewTotalCap - actualSpent;
+    const pct = previewTotalCap > 0 ? Math.round((actualSpent / previewTotalCap) * 1000) / 10 : (actualSpent > 0 ? 100 : 0);
+    const isOver = actualSpent > previewTotalCap;
+
+    renderBackendBudgetMetrics({
+        ...activeBudgetPayload,
+        currency: activeBudgetCurrency,
+        summary: {
+            ...activeBudgetPayload.summary,
+            totalAllocatedBudget: previewTotalCap,
+            remainingBudget: remaining,
+            utilizationPercentage: pct,
+            isOverBudget: isOver,
+        },
+    });
+}
+
+function onTotalLimitInput() {
+    if (!budgetUser || !activeBudgetTripId) {
+        calculateFinancials();
+        return;
+    }
+
+    const enteredTotal = Math.max(0, parseFloat(document.getElementById('input-limit')?.value) || 0);
+    updateAuthenticatedAllocationPreview(enteredTotal);
+}
+
 function onAllocationInput() {
     if (!budgetUser || !activeBudgetTripId) {
         calculateFinancials();
         return;
     }
 
-    const vals = [
-        parseFloat(document.getElementById('exp-hotel').value) || 0,
-        parseFloat(document.getElementById('exp-flight').value) || 0,
-        parseFloat(document.getElementById('exp-food').value) || 0,
-        parseFloat(document.getElementById('exp-transport').value) || 0,
-        parseFloat(document.getElementById('exp-activities').value) || 0,
-        parseFloat(document.getElementById('exp-shopping').value) || 0,
-        parseFloat(document.getElementById('exp-extra').value) || 0,
-    ];
-    const sum = vals.reduce((a, b) => a + Math.max(0, b), 0);
+    const sum = getAllocationInputsSum();
     const decimals = window.TripUI ? window.TripUI.getCurrencyDecimals(activeBudgetCurrency) : 2;
-    document.getElementById('input-limit').value = sum.toFixed(decimals);
+    const limitInput = document.getElementById('input-limit');
+    if (limitInput) limitInput.value = sum.toFixed(decimals);
+    updateAuthenticatedAllocationPreview(sum);
+}
+
+function roundToCurrencyDecimals(value, currency) {
+    const decimals = window.TripUI ? window.TripUI.getCurrencyDecimals(currency) : 2;
+    const factor = Math.pow(10, decimals);
+    return Math.round(Math.max(0, value) * factor) / factor;
 }
 
 async function saveTripBudget() {
@@ -323,15 +414,38 @@ async function saveTripBudget() {
 
     window.TripUI.clearBanner('budget-feedback-banner');
 
+    const targetCurrency = (document.getElementById('budget-currency-select')?.value || activeBudgetCurrency || 'USD').toUpperCase();
+
+    const accommodationCost = roundToCurrencyDecimals(parseFloat(document.getElementById('exp-hotel')?.value) || 0, targetCurrency);
+    const flightCost = roundToCurrencyDecimals(parseFloat(document.getElementById('exp-flight')?.value) || 0, targetCurrency);
+    const foodCost = roundToCurrencyDecimals(parseFloat(document.getElementById('exp-food')?.value) || 0, targetCurrency);
+    const transportCost = roundToCurrencyDecimals(parseFloat(document.getElementById('exp-transport')?.value) || 0, targetCurrency);
+    const activitiesCost = roundToCurrencyDecimals(parseFloat(document.getElementById('exp-activities')?.value) || 0, targetCurrency);
+    const shoppingCost = roundToCurrencyDecimals(parseFloat(document.getElementById('exp-shopping')?.value) || 0, targetCurrency);
+    let miscellaneousCost = roundToCurrencyDecimals(parseFloat(document.getElementById('exp-extra')?.value) || 0, targetCurrency);
+
+    const enteredTotalCap = roundToCurrencyDecimals(parseFloat(document.getElementById('input-limit')?.value) || 0, targetCurrency);
+    const categorySum = roundToCurrencyDecimals(
+        accommodationCost + flightCost + foodCost + transportCost + activitiesCost + shoppingCost + miscellaneousCost,
+        targetCurrency
+    );
+
+    // If user directly raised Total Cap Allocation above category sum, place unallocated buffer in Miscellaneous
+    if (enteredTotalCap > categorySum) {
+        miscellaneousCost = roundToCurrencyDecimals(miscellaneousCost + (enteredTotalCap - categorySum), targetCurrency);
+        const extraEl = document.getElementById('exp-extra');
+        if (extraEl) extraEl.value = String(miscellaneousCost);
+    }
+
     const payload = {
-        accommodationCost: Math.max(0, parseFloat(document.getElementById('exp-hotel').value) || 0),
-        flightCost: Math.max(0, parseFloat(document.getElementById('exp-flight').value) || 0),
-        foodCost: Math.max(0, parseFloat(document.getElementById('exp-food').value) || 0),
-        transportCost: Math.max(0, parseFloat(document.getElementById('exp-transport').value) || 0),
-        activitiesCost: Math.max(0, parseFloat(document.getElementById('exp-activities').value) || 0),
-        shoppingCost: Math.max(0, parseFloat(document.getElementById('exp-shopping').value) || 0),
-        miscellaneousCost: Math.max(0, parseFloat(document.getElementById('exp-extra').value) || 0),
-        currency: document.getElementById('budget-currency-select').value || activeBudgetCurrency,
+        accommodationCost,
+        flightCost,
+        foodCost,
+        transportCost,
+        activitiesCost,
+        shoppingCost,
+        miscellaneousCost,
+        currency: targetCurrency,
     };
 
     const btn = document.getElementById('btn-save-budget');
@@ -353,13 +467,18 @@ async function saveTripBudget() {
         );
 
         activeBudgetPayload = res.data;
-        activeBudgetCurrency = (res.data.currency || activeBudgetCurrency).toUpperCase();
+        activeBudgetCurrency = (res.data.currency || targetCurrency).toUpperCase();
+        serverTripCurrency = activeBudgetCurrency;
         syncCurrencyLabels(activeBudgetCurrency);
         document.getElementById('input-limit').value = String(res.data.summary.totalAllocatedBudget);
 
         renderBackendBudgetMetrics(res.data);
-        window.TripUI.showBanner('budget-feedback-banner', 'Budget allocations saved to database.', 'success');
+        window.TripUI.showBanner('budget-feedback-banner', 'Budget allocations saved successfully.', 'success');
     } catch (err) {
+        if (err.status === 401) {
+            window.location.href = `login.html?redirect=${encodeURIComponent('budget.html?tripId=' + activeBudgetTripId)}`;
+            return;
+        }
         window.TripUI.showBanner('budget-feedback-banner', err.message || 'Failed to save budget allocations.', 'error');
     } finally {
         isSavingBudget = false;
@@ -394,8 +513,13 @@ async function loadTripExpenses(tripIdOverride = null) {
             `/api/trips/${encodeURIComponent(tripId)}/expenses?${params.toString()}`
         );
         const expenses = res.data?.expenses || [];
+        activeTripExpenses = expenses;
         renderExpensesList(expenses);
     } catch (err) {
+        if (err.status === 401) {
+            window.location.href = `login.html?redirect=${encodeURIComponent('budget.html?tripId=' + tripId)}`;
+            return;
+        }
         window.TripUI.showBanner('budget-feedback-banner', err.message || 'Failed to load expenses.', 'error');
         if (listContainer) listContainer.innerHTML = '';
     }
@@ -405,9 +529,10 @@ function renderExpensesList(expenses) {
     const container = document.getElementById('expenses-ledger-list');
     if (!container) return;
 
+    const list = Array.isArray(expenses) ? expenses : activeTripExpenses;
     container.innerHTML = '';
 
-    if (!expenses || expenses.length === 0) {
+    if (!list || list.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'tp-empty-state';
         empty.textContent = 'No expenses recorded for this selection yet. Use the form above to add an expense.';
@@ -415,7 +540,7 @@ function renderExpensesList(expenses) {
         return;
     }
 
-    expenses.forEach((exp) => {
+    list.forEach((exp) => {
         const row = document.createElement('div');
         row.className = 'expense-item-row';
 
@@ -491,13 +616,21 @@ async function startEditExpense(expenseId) {
 }
 
 function resetExpenseForm() {
-    document.getElementById('edit-expense-id').value = '';
-    document.getElementById('expense-category').value = 'hotel';
-    document.getElementById('expense-description').value = '';
-    document.getElementById('expense-amount').value = '';
-    document.getElementById('expense-date').value = '';
-    document.getElementById('btn-save-expense').textContent = '+ Add Expense';
-    document.getElementById('btn-cancel-expense-edit').style.display = 'none';
+    const editIdEl = document.getElementById('edit-expense-id');
+    const catEl = document.getElementById('expense-category');
+    const descEl = document.getElementById('expense-description');
+    const amtEl = document.getElementById('expense-amount');
+    const dateEl = document.getElementById('expense-date');
+    const btnEl = document.getElementById('btn-save-expense');
+    const cancelBtn = document.getElementById('btn-cancel-expense-edit');
+
+    if (editIdEl) editIdEl.value = '';
+    if (catEl) catEl.value = 'hotel';
+    if (descEl) descEl.value = '';
+    if (amtEl) amtEl.value = '';
+    if (dateEl) dateEl.value = '';
+    if (btnEl) btnEl.textContent = '+ Add Expense';
+    if (cancelBtn) cancelBtn.style.display = 'none';
 }
 
 async function handleSaveExpense(event) {
@@ -509,7 +642,7 @@ async function handleSaveExpense(event) {
     const editId = document.getElementById('edit-expense-id').value;
     const category = document.getElementById('expense-category').value;
     const description = document.getElementById('expense-description').value.trim();
-    const amount = parseFloat(document.getElementById('expense-amount').value);
+    const rawAmount = parseFloat(document.getElementById('expense-amount').value);
     const dateRaw = document.getElementById('expense-date').value;
 
     if (!description) {
@@ -517,7 +650,14 @@ async function handleSaveExpense(event) {
         return;
     }
 
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+        window.TripUI.showBanner('budget-feedback-banner', 'Expense amount must be greater than zero.', 'error');
+        return;
+    }
+
+    const expenseCurrency = serverTripCurrency || activeBudgetCurrency || 'USD';
+    const roundedAmount = roundToCurrencyDecimals(rawAmount, expenseCurrency);
+    if (roundedAmount <= 0) {
         window.TripUI.showBanner('budget-feedback-banner', 'Expense amount must be greater than zero.', 'error');
         return;
     }
@@ -525,15 +665,15 @@ async function handleSaveExpense(event) {
     const payload = {
         category,
         description,
-        amount,
-        currency: activeBudgetCurrency,
+        amount: roundedAmount,
+        currency: expenseCurrency,
     };
     if (dateRaw) {
         payload.expenseDate = new Date(`${dateRaw}T00:00:00.000Z`).toISOString();
     }
 
     const btn = document.getElementById('btn-save-expense');
-    const origText = btn ? btn.textContent : '+ Add Expense';
+    let didSucceed = false;
 
     try {
         isSavingExpense = true;
@@ -559,17 +699,21 @@ async function handleSaveExpense(event) {
             window.TripUI.showBanner('budget-feedback-banner', 'Expense added.', 'success');
         }
 
+        didSucceed = true;
         resetExpenseForm();
         await loadTripBudgetAndExpenses(activeBudgetTripId);
     } catch (err) {
+        if (err.status === 401) {
+            window.location.href = `login.html?redirect=${encodeURIComponent('budget.html?tripId=' + activeBudgetTripId)}`;
+            return;
+        }
         window.TripUI.showBanner('budget-feedback-banner', err.message || 'Failed to save expense.', 'error');
     } finally {
         isSavingExpense = false;
         if (btn) {
             btn.disabled = false;
-            btn.textContent = editId ? 'Update Expense' : '+ Add Expense';
+            btn.textContent = didSucceed ? '+ Add Expense' : (editId ? 'Update Expense' : '+ Add Expense');
         }
-        if (!editId && btn) btn.textContent = origText;
     }
 }
 
@@ -586,9 +730,17 @@ async function handleDeleteExpense(exp, btnEl) {
         await window.TripUI.apiFetch(`/api/expenses/${encodeURIComponent(exp.id)}`, {
             method: 'DELETE',
         });
+        // If user deleted the expense currently open in edit mode, clear the edit form
+        if (document.getElementById('edit-expense-id')?.value === exp.id) {
+            resetExpenseForm();
+        }
         window.TripUI.showBanner('budget-feedback-banner', 'Expense deleted.', 'success');
         await loadTripBudgetAndExpenses(activeBudgetTripId);
     } catch (err) {
+        if (err.status === 401) {
+            window.location.href = `login.html?redirect=${encodeURIComponent('budget.html?tripId=' + activeBudgetTripId)}`;
+            return;
+        }
         window.TripUI.showBanner('budget-feedback-banner', err.message || 'Failed to delete expense.', 'error');
         if (btnEl) {
             btnEl.disabled = false;
@@ -602,6 +754,7 @@ async function handleDeleteExpense(exp, btnEl) {
 // -----------------------------------------------------------------------------
 
 function calculateFinancials() {
+    const currency = activeBudgetCurrency || 'USD';
     const totalLimit = Math.max(0, parseFloat(document.getElementById('input-limit')?.value) || 0);
 
     const expenses = {
@@ -617,12 +770,12 @@ function calculateFinancials() {
     const totalSpent = Object.values(expenses).reduce((a, b) => a + b, 0);
     const netRemaining = totalLimit - totalSpent;
 
-    document.getElementById('val-total').innerText = formatCurrency(totalLimit);
-    document.getElementById('val-spent').innerText = formatCurrency(totalSpent);
+    document.getElementById('val-total').innerText = formatCurrency(totalLimit, currency);
+    document.getElementById('val-spent').innerText = formatCurrency(totalSpent, currency);
 
     const remainingValElement = document.getElementById('val-remaining');
     const remainingContainer = document.getElementById('remaining-container');
-    remainingValElement.innerText = formatCurrency(netRemaining);
+    remainingValElement.innerText = formatCurrency(netRemaining, currency);
 
     if (netRemaining < 0) {
         remainingContainer.style.backgroundColor = '#fef2f2';
@@ -645,7 +798,7 @@ function calculateFinancials() {
             : 'linear-gradient(90deg, #1d4ed8 0%, #0d9488 100%)';
     }
 
-    renderPieChart(expenses, totalSpent, 'USD');
+    renderPieChart(expenses, totalSpent, currency);
 }
 
 function formatCurrency(value, currency = 'USD') {

@@ -13,7 +13,8 @@ export function middleware(request: NextRequest) {
   if (PROTECTED_PAGES.some((page) => pathname.startsWith(page))) {
     if (!sessionToken) {
       const loginUrl = new URL("/login.html", request.url);
-      loginUrl.searchParams.set("redirect", pathname);
+      const target = `${pathname}${request.nextUrl.search || ""}`;
+      loginUrl.searchParams.set("redirect", target);
       return NextResponse.redirect(loginUrl);
     }
   }
