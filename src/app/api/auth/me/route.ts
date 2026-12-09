@@ -6,12 +6,18 @@ import {
   SESSION_COOKIE_NAME,
 } from "@/lib/auth";
 import { validateSession } from "@/lib/services/sessionService";
-import { jsonSuccess, jsonError, handleApiError } from "@/lib/apiResponse";
+import {
+  getOrCreateRequestId,
+  jsonSuccess,
+  jsonError,
+  handleApiError,
+} from "@/lib/apiResponse";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
+  const requestId = getOrCreateRequestId(req);
   try {
     const cookieHeader = req.headers.get("cookie");
     const token =
@@ -21,6 +27,7 @@ export async function GET(req: NextRequest) {
     if (!token) {
       return jsonError("Authentication required", "UNAUTHORIZED", 401, null, {
         "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Request-Id": requestId,
       });
     }
 
@@ -34,6 +41,7 @@ export async function GET(req: NextRequest) {
         null,
         {
           "Cache-Control": "no-store, no-cache, must-revalidate",
+          "X-Request-Id": requestId,
         }
       );
       response.cookies.set(getClearSessionCookieOptions(isSecureCookie(req)));
@@ -51,9 +59,10 @@ export async function GET(req: NextRequest) {
       200,
       {
         "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Request-Id": requestId,
       }
     );
   } catch (err) {
-    return handleApiError(err);
+    return handleApiError(err, { route: "/api/auth/me", requestId });
   }
 }

@@ -36,16 +36,24 @@ function assert(cond, name, detail = "") {
 const dbState = {
   users: new Map(),
   sessions: new Map(),
-  failMode: null, // null | 'db_down' | 'schema_missing' | 'session_create_fail'
+  failMode: null, // null | 'db_down' | 'schema_missing' | 'session_create_fail' | 'transient_p1017_once'
+  disconnectCount: 0,
 };
 
 function resetDb() {
   dbState.users.clear();
   dbState.sessions.clear();
   dbState.failMode = null;
+  dbState.disconnectCount = 0;
 }
 
 function maybeThrowDbFailure(op) {
+  if (dbState.failMode === "transient_p1017_once") {
+    dbState.failMode = null;
+    const err = new Error("Server has closed the connection.");
+    err.code = "P1017";
+    throw err;
+  }
   if (dbState.failMode === "db_down") {
     const err = new Error("Can't reach database server at `db.example.supabase.co:5432`");
     err.name = "PrismaClientInitializationError";
@@ -65,8 +73,19 @@ function maybeThrowDbFailure(op) {
 }
 
 const mockPrisma = {
-  $queryRaw: async () => {
+  $disconnect: async () => {
+    dbState.disconnectCount++;
+  },
+  $queryRaw: async (strings) => {
     maybeThrowDbFailure("query");
+    const sql = Array.isArray(strings) ? strings.join(" ") : String(strings || "");
+    if (sql.includes("information_schema.tables")) {
+      return [
+        { table_name: "Users" },
+        { table_name: "UserProfile" },
+        { table_name: "Sessions" },
+      ];
+    }
     return [{ "?column?": 1 }];
   },
   users: {
@@ -315,8 +334,10 @@ function extractTokenFromSetCookie(setCookies) {
 async function run() {
   console.log("\n=== TripPlanner 2.0 Authentication Regression Suite ===\n");
 
-  // Configure valid test SESSION_SECRET
+  // Configure valid test SESSION_SECRET and synthetic DATABASE_URL so checkDatabaseConnection exercises live query checks
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString("hex");
+  process.env.DATABASE_URL =
+    "postgresql://postgres.testref:supersecretdbpw123@aws-0-us-east-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=require";
   process.env.NODE_ENV = "test";
 
   // Load real prisma.ts (with @prisma/client mocked only for PrismaClient constructor)
@@ -337,6 +358,9 @@ async function run() {
   };
 
   const authLib = loadTsModule("lib/auth.ts", prismaOverride);
+  const authGuard = loadTsModule("lib/authGuard.ts", prismaOverride);
+  const profileSvc = loadTsModule("services/profileService.ts", prismaOverride);
+  const healthRoute = loadTsModule("app/api/health/route.ts", prismaOverride);
   const registerRoute = loadTsModule("app/api/auth/register/route.ts", prismaOverride);
   const loginRoute = loadTsModule("app/api/auth/login/route.ts", prismaOverride);
   const meRoute = loadTsModule("app/api/auth/me/route.ts", prismaOverride);
@@ -361,6 +385,35 @@ async function run() {
     resolvedPreferDbUrl
   );
 
+  // Wrapping quotes stripped + serverless auto-sets connection_limit=1 on pooler
+  const resolvedQuoted = prismaModuleReal.resolveRuntimeDatabaseConfig({
+    VERCEL: "1",
+    NODE_ENV: "production",
+    DATABASE_URL: '"postgresql://postgres.ref:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres"',
+  });
+  assert(
+    resolvedQuoted.url &&
+      resolvedQuoted.summary.hadWrappingQuotes === true &&
+      resolvedQuoted.summary.isSupabasePooler === true &&
+      resolvedQuoted.url.includes("pgbouncer=true") &&
+      resolvedQuoted.url.includes("connection_limit=1") &&
+      resolvedQuoted.url.includes("sslmode=require"),
+    "Strips accidental wrapping quotes and applies serverless pooler defaults (pgbouncer=true, connection_limit=1, sslmode=require)"
+  );
+
+  // Vercel IPv6 direct host automatically switches to IPv4 pooler if POSTGRES_PRISMA_URL is present
+  const resolvedVercelFallback = prismaModuleReal.resolveRuntimeDatabaseConfig({
+    VERCEL: "1",
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://postgres:pw@db.myproj.supabase.co:5432/postgres",
+    POSTGRES_PRISMA_URL: "postgresql://postgres.myproj:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+  });
+  assert(
+    resolvedVercelFallback.summary.envSource === "POSTGRES_PRISMA_URL" &&
+      resolvedVercelFallback.summary.isSupabasePooler === true,
+    "On Vercel, avoids IPv6-only Supabase direct host when an IPv4 pooler URL (POSTGRES_PRISMA_URL) is available"
+  );
+
   const resolvedFallback = prismaModuleReal.resolveRuntimeDatabaseUrl({
     DATABASE_URL: "postgresql://postgres.[PROJECT-REF]:[YOUR-PASSWORD]@aws-0-us.pooler.supabase.com:6543/postgres",
     DIRECT_URL: "postgresql://postgres:pw@aws-0-us.pooler.supabase.com:5432/postgres",
@@ -383,8 +436,17 @@ async function run() {
     message: "Can't reach database server at db.xyz.supabase.co:5432",
   });
   assert(
-    classifiedConn && classifiedConn.statusCode === 503 && classifiedConn.code === "DATABASE_UNAVAILABLE",
-    "Classifies Prisma P1001/InitializationError as 503 DATABASE_UNAVAILABLE"
+    classifiedConn && classifiedConn.statusCode === 503 && classifiedConn.category === "DB_UNREACHABLE",
+    "Classifies Prisma P1001/InitializationError as 503 DB_UNREACHABLE"
+  );
+
+  const classifiedTenant = prismaModuleReal.classifyDatabaseError({
+    name: "PrismaClientInitializationError",
+    message: "FATAL: Tenant or user not found",
+  });
+  assert(
+    classifiedTenant && classifiedTenant.statusCode === 503 && classifiedTenant.category === "DB_TENANT_NOT_FOUND",
+    "Classifies Supabase 'Tenant or user not found' as 503 DB_TENANT_NOT_FOUND with remediation hint"
   );
 
   const classifiedSchema = prismaModuleReal.classifyDatabaseError({
@@ -722,7 +784,70 @@ async function run() {
     "Expired session returns 401 and emits clearing cookie (Max-Age=0)"
   );
 
-  // 4d. Logout revokes active session and subsequent /api/auth/me returns 401
+  // 4d. Protected API access (requireAuth) + User ownership verification
+  const authedCtx = await authGuard.requireAuth(
+    makeMockRequest({ method: "GET", url: "https://demo-trip-nine.vercel.app/api/trips", cookies: { tp_session: activeToken } })
+  );
+  let unauthBlocked = false;
+  try {
+    await authGuard.requireAuth(makeMockRequest({ method: "GET", url: "https://demo-trip-nine.vercel.app/api/trips" }));
+  } catch (e) {
+    unauthBlocked = e.statusCode === 401;
+  }
+  let ownershipBlocked = false;
+  try {
+    profileSvc.verifyOwnership("other-user-id", authedCtx.user.id);
+  } catch (e) {
+    ownershipBlocked = e.statusCode === 403;
+  }
+  assert(
+    authedCtx.user.id === storedUser.id && unauthBlocked && ownershipBlocked,
+    "Protected API guard allows authenticated owner, blocks unauthenticated (401), and blocks cross-user access (403)"
+  );
+
+  // 4e. Database transient P1017 recovery + /api/health safe diagnostics
+  dbState.failMode = "transient_p1017_once";
+  const meRecovered = await meRoute.GET(
+    makeMockRequest({ method: "GET", url: "https://demo-trip-nine.vercel.app/api/auth/me", cookies: { tp_session: activeToken } })
+  );
+  assert(
+    meRecovered.status === 200 && dbState.disconnectCount >= 1,
+    "Automatically reconnects and recovers from transient P1017 closed-connection errors"
+  );
+
+  // /api/health returns 503 when DB is down (without exposing secrets) and 200 after DB recovery
+  dbState.failMode = "db_down";
+  const healthDown = await healthRoute.GET(makeMockRequest({ method: "GET", url: "https://demo-trip-nine.vercel.app/api/health" }));
+  const healthDownText = await healthDown.text();
+  const healthDownJson = JSON.parse(healthDownText);
+  dbState.failMode = null;
+  assert(
+    healthDown.status === 503 &&
+      healthDownJson.database.connected === false &&
+      healthDownJson.database.diagnosticCategory === "DB_UNREACHABLE" &&
+      Boolean(healthDownJson.requestId) &&
+      !healthDownText.includes(process.env.SESSION_SECRET) &&
+      !healthDownText.includes("supersecretdbpw123") &&
+      !healthDownText.includes("testref"),
+    "/api/health returns 503 with requestId and safe diagnostics when DB is unavailable (zero secrets/URLs leaked)"
+  );
+
+  const healthUp = await healthRoute.GET(makeMockRequest({ method: "GET", url: "https://demo-trip-nine.vercel.app/api/health" }));
+  const healthUpText = await healthUp.text();
+  const healthUpJson = JSON.parse(healthUpText);
+  assert(
+    healthUp.status === 200 &&
+      healthUpJson.status === "TripPlanner 2.0 Backend Online" &&
+      healthUpJson.database.connected === true &&
+      healthUpJson.database.prismaInitialized === true &&
+      healthUpJson.database.tablesVerified === true &&
+      healthUpJson.auth.sessionConfigured === true &&
+      !healthUpText.includes(process.env.SESSION_SECRET) &&
+      !healthUpText.includes("supersecretdbpw123"),
+    "/api/health recovers to 200 with connected=true, prismaInitialized=true, tablesVerified=true (zero secrets leaked)"
+  );
+
+  // 4f. Logout revokes active session and subsequent /api/auth/me returns 401
   const logoutRes = await logoutRoute.POST(
     makeMockRequest({ url: "https://demo-trip-nine.vercel.app/api/auth/logout", cookies: { tp_session: activeToken } })
   );

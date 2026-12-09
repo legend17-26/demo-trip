@@ -7,6 +7,9 @@ import {
 import { createTrip, listUserTrips } from "@/lib/services/tripService";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 /**
  * GET /api/trips
  * Lists trips belonging strictly to the authenticated user.
@@ -26,10 +29,16 @@ export async function GET(req: NextRequest) {
     const validatedQuery = listTripsQuerySchema.parse(rawQuery);
     const trips = await listUserTrips(user.id, validatedQuery);
 
-    return jsonSuccess({
-      trips,
-      count: trips.length,
-    });
+    return jsonSuccess(
+      {
+        trips,
+        count: trips.length,
+      },
+      200,
+      {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+      }
+    );
   } catch (err) {
     return handleApiError(err);
   }

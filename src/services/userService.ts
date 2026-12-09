@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransientDbRetry } from "@/lib/prisma";
 import {
   assertSessionConfig,
   generateSessionToken,
@@ -44,10 +44,12 @@ function mapUniqueConstraintError(err: unknown): UserServiceError | null {
 }
 
 async function checkRegistrationUniqueness(normalizedEmail: string, normalizedUsername: string) {
-  const existingEmail = await prisma.users.findUnique({
-    where: { email: normalizedEmail },
-    select: { id: true },
-  });
+  const existingEmail = await withTransientDbRetry(() =>
+    prisma.users.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true },
+    })
+  );
 
   if (existingEmail) {
     throw new UserServiceError(
@@ -57,10 +59,12 @@ async function checkRegistrationUniqueness(normalizedEmail: string, normalizedUs
     );
   }
 
-  const existingUsername = await prisma.users.findFirst({
-    where: { username: { equals: normalizedUsername, mode: "insensitive" } },
-    select: { id: true },
-  });
+  const existingUsername = await withTransientDbRetry(() =>
+    prisma.users.findFirst({
+      where: { username: { equals: normalizedUsername, mode: "insensitive" } },
+      select: { id: true },
+    })
+  );
 
   if (existingUsername) {
     throw new UserServiceError(
@@ -210,17 +214,19 @@ export async function authenticateUser(emailOrUsername: string, passwordPlain: s
   const trimmed = emailOrUsername.trim();
   const identifier = trimmed.toLowerCase();
 
-  const user = await prisma.users.findFirst({
-    where: {
-      OR: [
-        { email: identifier },
-        { username: { equals: trimmed, mode: "insensitive" } },
-      ],
-    },
-    include: {
-      profile: true,
-    },
-  });
+  const user = await withTransientDbRetry(() =>
+    prisma.users.findFirst({
+      where: {
+        OR: [
+          { email: identifier },
+          { username: { equals: trimmed, mode: "insensitive" } },
+        ],
+      },
+      include: {
+        profile: true,
+      },
+    })
+  );
 
   if (!user) {
     throw new UserServiceError(

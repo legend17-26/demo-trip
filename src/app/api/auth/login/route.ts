@@ -10,12 +10,17 @@ import {
   SESSION_COOKIE_NAME,
 } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/authGuard";
-import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
+import {
+  getOrCreateRequestId,
+  jsonSuccess,
+  handleApiError,
+} from "@/lib/apiResponse";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
+  const requestId = getOrCreateRequestId(req);
   try {
     const body = await parseJsonBody(req);
     const validatedData = loginSchema.parse(body);
@@ -64,6 +69,7 @@ export async function POST(req: NextRequest) {
       200,
       {
         "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Request-Id": requestId,
       }
     );
 
@@ -74,6 +80,6 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err) {
-    return handleApiError(err);
+    return handleApiError(err, { route: "/api/auth/login", requestId });
   }
 }

@@ -7,11 +7,16 @@ import {
 } from "@/lib/services/savedPlaceService";
 import { createSavedPlaceSchema } from "@/lib/validation/geoSchemas";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 export async function GET(req: NextRequest) {
   try {
     const auth = await requireAuth(req);
     const savedPlaces = await listUserSavedPlaces(auth.user.id);
-    return jsonSuccess({ savedPlaces });
+    return jsonSuccess({ savedPlaces }, 200, {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
   } catch (err) {
     return handleApiError(err);
   }

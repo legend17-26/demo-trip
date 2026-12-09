@@ -11,6 +11,9 @@ import {
 } from "@/lib/services/tripService";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 type TripRouteContext = {
   params: Promise<{ tripId: string }>;
 };
@@ -27,7 +30,9 @@ export async function GET(req: NextRequest, context: TripRouteContext) {
 
     const trip = await getTripByIdForUser(validTripId, user.id);
 
-    return jsonSuccess({ trip });
+    return jsonSuccess({ trip }, 200, {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
   } catch (err) {
     return handleApiError(err);
   }

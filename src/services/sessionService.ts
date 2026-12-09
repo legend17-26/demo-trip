@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { prisma, withTransientDbRetry } from "@/lib/prisma";
 import {
   generateSessionToken,
   hashSessionToken,
@@ -38,15 +38,17 @@ export async function createSession(
   const sessionTokenHash = hashSessionToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000);
 
-  await prisma.sessions.create({
-    data: {
-      userId,
-      sessionTokenHash,
-      expiresAt,
-      userAgent: userAgent ? userAgent.substring(0, 255) : null,
-      ipAddress: ipAddress ? ipAddress.substring(0, 45) : null,
-    },
-  });
+  await withTransientDbRetry(() =>
+    prisma.sessions.create({
+      data: {
+        userId,
+        sessionTokenHash,
+        expiresAt,
+        userAgent: userAgent ? userAgent.substring(0, 255) : null,
+        ipAddress: ipAddress ? ipAddress.substring(0, 45) : null,
+      },
+    })
+  );
 
   return { rawToken, expiresAt };
 }
@@ -65,16 +67,18 @@ export async function validateSession(
 
   const sessionTokenHash = hashSessionToken(rawToken);
 
-  const sessionRecord = await prisma.sessions.findUnique({
-    where: { sessionTokenHash },
-    include: {
-      user: {
-        include: {
-          profile: true,
+  const sessionRecord = await withTransientDbRetry(() =>
+    prisma.sessions.findUnique({
+      where: { sessionTokenHash },
+      include: {
+        user: {
+          include: {
+            profile: true,
+          },
         },
       },
-    },
-  });
+    })
+  );
 
   if (!sessionRecord) {
     return null;

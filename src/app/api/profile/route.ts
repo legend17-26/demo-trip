@@ -7,11 +7,16 @@ import {
 import { profileUpdateSchema } from "@/lib/validation/authSchemas";
 import { jsonSuccess, handleApiError } from "@/lib/apiResponse";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 export async function GET(req: NextRequest) {
   try {
     const { user } = await requireAuth(req);
     const profileData = await getUserProfileWithStats(user.id);
-    return jsonSuccess(profileData);
+    return jsonSuccess(profileData, 200, {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
   } catch (err) {
     return handleApiError(err);
   }
