@@ -410,8 +410,22 @@ async function run() {
   });
   assert(
     resolvedVercelFallback.summary.envSource === "POSTGRES_PRISMA_URL" &&
-      resolvedVercelFallback.summary.isSupabasePooler === true,
+      resolvedVercelFallback.summary.isSupabasePooler === true &&
+      resolvedVercelFallback.summary.hasPoolerTenantUsername === true &&
+      resolvedVercelFallback.summary.hasPassword === true &&
+      resolvedVercelFallback.summary.passwordHasWrappingBrackets === false,
     "On Vercel, avoids IPv6-only Supabase direct host when an IPv4 pooler URL (POSTGRES_PRISMA_URL) is available"
+  );
+
+  // Detects accidental [password] brackets & missing pooler tenant prefix without exposing credentials
+  const resolvedBracketed = prismaModuleReal.resolveRuntimeDatabaseConfig({
+    DATABASE_URL: "postgresql://postgres:[MyActualPass]@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+  });
+  assert(
+    resolvedBracketed.summary.passwordHasWrappingBrackets === true &&
+      resolvedBracketed.summary.hasPoolerTenantUsername === false &&
+      resolvedBracketed.summary.hasPassword === true,
+    "Detects accidental [password] brackets and plain postgres pooler username in configSummary"
   );
 
   const resolvedFallback = prismaModuleReal.resolveRuntimeDatabaseUrl({

@@ -12,6 +12,7 @@ export interface RateLimitOptions {
   namespace: string;
   maxRequests: number;
   windowMs: number;
+  message?: string;
 }
 
 function getClientIdentifier(req: NextRequest): string {
@@ -62,7 +63,7 @@ export function checkRateLimit(
     const oldest = bucket.timestamps[0] ?? now;
     const retryAfterSec = Math.max(1, Math.ceil((oldest + options.windowMs - now) / 1000));
     return jsonError(
-      "Too many location requests. Please wait a moment and try again.",
+      options.message || "Too many location requests. Please wait a moment and try again.",
       "RATE_LIMITED",
       429,
       { retryAfterSeconds: retryAfterSec },

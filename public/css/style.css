@@ -2564,6 +2564,7 @@ img {
     font-size: 0.9rem;
     line-height: 1.5;
     word-break: break-word;
+    white-space: pre-wrap;
 }
 
 .tp-assistant-msg.is-bot {
@@ -2622,6 +2623,46 @@ img {
     background: var(--accent-soft);
     border-color: var(--accent);
     color: var(--tp-navy);
+}
+
+.tp-assistant-retry-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.55rem;
+    padding: 0.28rem 0.7rem;
+    border-radius: 999px;
+    border: 1px solid #FCA5A5;
+    background: #FFFFFF;
+    color: #991B1B;
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition-smooth);
+}
+
+.tp-assistant-retry-btn:hover:not(:disabled) {
+    background: #FEE2E2;
+    border-color: #EF4444;
+}
+
+.tp-assistant-retry-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.tp-assistant-input-hint {
+    display: none;
+    font-size: 0.78rem;
+    color: #B91C1C;
+    padding: 0.35rem 0.9rem 0;
+    max-width: 980px;
+    margin: 0 auto;
+}
+
+.tp-assistant-input-hint.is-visible {
+    display: block;
 }
 
 .tp-assistant-form {

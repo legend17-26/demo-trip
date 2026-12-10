@@ -48,6 +48,9 @@ export interface DatabaseConfigSummary {
   hasConnectionLimit: boolean;
   hadWrappingQuotes: boolean;
   urlParseable: boolean;
+  hasPoolerTenantUsername: boolean;
+  hasPassword: boolean;
+  passwordHasWrappingBrackets: boolean;
 }
 
 interface CandidateUrl {
@@ -163,6 +166,9 @@ export function resolveRuntimeDatabaseConfig(
         hasConnectionLimit: false,
         hadWrappingQuotes: false,
         urlParseable: false,
+        hasPoolerTenantUsername: false,
+        hasPassword: false,
+        passwordHasWrappingBrackets: false,
       },
     };
   }
@@ -192,6 +198,9 @@ export function resolveRuntimeDatabaseConfig(
         hasConnectionLimit: false,
         hadWrappingQuotes: chosen.hadWrappingQuotes,
         urlParseable: false,
+        hasPoolerTenantUsername: false,
+        hasPassword: false,
+        passwordHasWrappingBrackets: false,
       },
     };
   }
@@ -228,6 +237,17 @@ export function resolveRuntimeDatabaseConfig(
         ? "5432"
         : "other";
 
+  const usernameParts = parsed.username.split(".");
+  const hasPoolerTenantUsername =
+    usernameParts.length >= 2 &&
+    usernameParts[0].length > 0 &&
+    usernameParts.slice(1).join(".").length > 0;
+  const hasPassword = parsed.password.length > 0;
+  const lowerPassword = parsed.password.toLowerCase();
+  const passwordHasWrappingBrackets =
+    (lowerPassword.startsWith("%5b") && lowerPassword.endsWith("%5d")) ||
+    (parsed.password.startsWith("[") && parsed.password.endsWith("]"));
+
   return {
     url: parsed.toString(),
     summary: {
@@ -241,6 +261,9 @@ export function resolveRuntimeDatabaseConfig(
       hasConnectionLimit: parsed.searchParams.has("connection_limit"),
       hadWrappingQuotes: chosen.hadWrappingQuotes,
       urlParseable: true,
+      hasPoolerTenantUsername,
+      hasPassword,
+      passwordHasWrappingBrackets,
     },
   };
 }
@@ -602,6 +625,22 @@ export async function checkDatabaseConnection(): Promise<{
     const errorMessage =
       err instanceof Error ? err.message : "Unknown database connection error";
     const category = classified?.category || "DATABASE_UNAVAILABLE";
+    let remediationHint = classified?.remediationHint;
+    if (category === "DB_AUTH_FAILED") {
+      if (resolvedDbConfig.summary.passwordHasWrappingBrackets) {
+        remediationHint =
+          "DATABASE_URL password appears to be wrapped in square brackets `[...]`. Remove the `[` and `]` characters copied from Supabase's `[YOUR-PASSWORD]` template.";
+      } else if (
+        resolvedDbConfig.summary.isSupabasePooler &&
+        !resolvedDbConfig.summary.hasPoolerTenantUsername
+      ) {
+        remediationHint =
+          "Supabase Transaction Pooler requires the tenant username format `postgres.<PROJECT-REF>` rather than plain `postgres`.";
+      } else if (!resolvedDbConfig.summary.hasPassword) {
+        remediationHint =
+          "DATABASE_URL is missing a database password. Copy the full Transaction Pooler URI from Supabase and include your URL-encoded database password.";
+      }
+    }
     return {
       connected: false,
       prismaInitialized: category !== "DB_ENGINE_ERROR" && category !== "DB_INVALID_URL",
@@ -610,7 +649,7 @@ export async function checkDatabaseConnection(): Promise<{
       error: errorMessage,
       errorCode: classified?.prismaCode || category,
       diagnosticCategory: category,
-      remediationHint: classified?.remediationHint,
+      remediationHint,
     };
   }
 }

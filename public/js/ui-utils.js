@@ -578,150 +578,123 @@
     }
 
     // -------------------------------------------------------------------------
-    // Shared Travel Assistant Logic & Floating Bottom-Right Widget
+    // Shared Travel Assistant Logic (Server-Side Google Gemini via /api/chat)
+    // & Floating Bottom-Right Widget
     // -------------------------------------------------------------------------
-    const TRAVEL_ASSISTANT_KNOWLEDGE_BASE = {
-        goa: {
-            reply: "Goa Itinerary Guide: Split your stay between North Goa (Anjuna, Vagator sunset cafés & beaches) for Days 1–2 and Fontainhas Latin Quarter + Agonda coastal serenity in South Goa for Days 3–4. Explore verified stays in Hotels & Flights or map beaches on the Map.",
-            links: [
-                { label: "Plan Goa Trip", href: "planner.html?dest=Goa%2C%20India" },
-                { label: "Find Goa Hotels", href: "recommendations.html?dest=Goa%2C%20India" }
-            ]
-        },
-        dubai: {
-            reply: "Dubai Stays & Experiences: Stay near Downtown Dubai for walkable Burj Khalifa & Fountain views, or Dubai Marina for waterfront walks. Pair desert safaris in late afternoon with your day-by-day schedule in the Trip Planner.",
-            links: [
-                { label: "Plan Dubai Trip", href: "planner.html?dest=Dubai%2C%20UAE" },
-                { label: "Find Dubai Hotels", href: "recommendations.html?dest=Dubai%2C%20UAE" }
-            ]
-        },
-        paris: {
-            reply: "Paris Daily Cost Breakdown: Expect around $115–$145/day for boutique budget stays + Navigo metro transit + café dining, or $260+/day for central arrondissements and museum passes. Add the Eiffel Tower and Louvre to Day 1 in the Planner.",
-            links: [
-                { label: "Plan Paris Trip", href: "planner.html?dest=Paris%2C%20France" },
-                { label: "Paris Hotels", href: "recommendations.html?dest=Paris%2C%20France" }
-            ]
-        },
-        japan: {
-            reply: "Japan Culinary & Heritage Trail: Start mornings at Tokyo Tsukiji Outer Market, catch the Shinkansen to Kyoto for Fushimi Inari at sunrise and Nishiki Market at noon, then unwind around Gion. TripPlanner supports zero-decimal JPY budgeting cleanly.",
-            links: [
-                { label: "Plan Japan Trip", href: "planner.html?dest=Kyoto%2C%20Japan" },
-                { label: "Open Budget Ledger", href: "budget.html" }
-            ]
-        },
-        kyoto: {
-            reply: "Kyoto Highlight Blueprint: Pair Fushimi Inari (07:30) with Arashiyama bamboo paths and Gion evening strolls. Keep dining around $35–$60/day for ramen alleys and kaiseki tasters.",
-            links: [
-                { label: "Plan Kyoto Trip", href: "planner.html?dest=Kyoto%2C%20Japan" },
-                { label: "Kyoto Hotels", href: "recommendations.html?dest=Kyoto%2C%20Japan" }
-            ]
-        },
-        tokyo: {
-            reply: "Tokyo Transit & Food Tips: Stay near Shinjuku or Tokyo Station for direct airport express connections, and reserve an evening for Shibuya Sky + Omoide Yokocho.",
-            links: [
-                { label: "Plan Tokyo Trip", href: "planner.html?dest=Tokyo%2C%20Japan" },
-                { label: "Tokyo Hotels", href: "recommendations.html?dest=Tokyo%2C%20Japan" }
-            ]
-        },
-        bali: {
-            reply: "Bali 5-Day Balance: Spend Days 1–2 in Ubud rice terraces and waterfalls (~$70/day comfort), then Days 3–5 in Seminyak or Uluwatu clifftop beaches.",
-            links: [
-                { label: "Plan Bali Trip", href: "planner.html?dest=Bali%2C%20Indonesia" },
-                { label: "Bali Hotels", href: "recommendations.html?dest=Bali%2C%20Indonesia" }
-            ]
-        },
-        agra: {
-            reply: "Agra Heritage Tip: Visit the Taj Mahal at sunrise gate opening before midday crowds, then explore Agra Fort and Mehtab Bagh sunset views across the Yamuna River.",
-            links: [
-                { label: "Plan Agra Trip", href: "planner.html?dest=Agra%2C%20India" },
-                { label: "Explore Destinations", href: "search.html?query=Agra" }
-            ]
-        },
-        budget: {
-            reply: "Smart Budget Tip: Open the Budget Ledger, select your trip currency, set category caps for Hotels, Flights, Food, Transport, and Activities, and log real expenses for live remaining-balance tracking.",
-            links: [
-                { label: "Open Budget Ledger", href: "budget.html" },
-                { label: "Open Trip Planner", href: "planner.html" }
-            ]
-        },
-        hotel: {
-            reply: "You can discover real OpenStreetMap hotels with official websites, distance calculations, and street-level map pins on the Hotels & Flights page — then send any hotel directly to your Trip Planner.",
-            links: [
-                { label: "Discover Hotels", href: "recommendations.html" },
-                { label: "Open Map", href: "map.html" }
-            ]
-        },
-        hello: {
-            reply: "Hello! Tell me which city or region you are planning next (e.g., Goa, Dubai, Paris, Japan, Bali, Agra, or any city worldwide) or ask for a daily budget breakdown.",
-            links: [
-                { label: "Browse Destinations", href: "search.html" },
-                { label: "Create Itinerary", href: "planner.html" }
-            ]
-        }
-    };
+    const MAX_CHAT_CLIENT_HISTORY = 10;
+    const MAX_CHAT_CLIENT_INPUT_LENGTH = 1000;
 
-    async function resolveTravelAssistantReply(rawUserString) {
+    function normalizeChatHistory(history) {
+        if (!Array.isArray(history)) return [];
+        return history
+            .filter(
+                (item) =>
+                    item &&
+                    (item.role === "user" || item.role === "assistant") &&
+                    typeof item.content === "string" &&
+                    item.content.trim().length > 0
+            )
+            .slice(-MAX_CHAT_CLIENT_HISTORY)
+            .map((item) => ({
+                role: item.role,
+                content: item.content.trim().slice(0, 2000)
+            }));
+    }
+
+    async function resolveTravelAssistantReply(rawUserString, history = []) {
         const clean = String(rawUserString || "").trim();
-        const lower = clean.toLowerCase();
-
-        for (const keyword of Object.keys(TRAVEL_ASSISTANT_KNOWLEDGE_BASE)) {
-            if (lower.includes(keyword)) {
-                const hit = TRAVEL_ASSISTANT_KNOWLEDGE_BASE[keyword];
-                return { ok: true, text: hit.reply, links: hit.links || [] };
-            }
+        if (!clean) {
+            return {
+                ok: false,
+                retryable: false,
+                code: "EMPTY_INPUT",
+                text: "Please enter a travel question before sending.",
+                links: []
+            };
         }
 
-        // For any other destination query, query the existing live /api/geo/search endpoint
-        const extractedPlace = clean
-            .replace(/^(tell me about|plan a trip to|plan trip to|trip to|visit|hotels in|places in|guide for|guide to|what to do in|search)\s+/i, "")
-            .replace(/[?!.]+$/g, "")
-            .trim();
+        if (clean.length > MAX_CHAT_CLIENT_INPUT_LENGTH) {
+            return {
+                ok: false,
+                retryable: false,
+                code: "MESSAGE_TOO_LONG",
+                text: `Please keep your message under ${MAX_CHAT_CLIENT_INPUT_LENGTH} characters.`,
+                links: []
+            };
+        }
 
-        if (extractedPlace.length >= 2) {
+        const safeHistory = normalizeChatHistory(history);
+
+        try {
+            const res = await fetch("/api/chat", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify({
+                    message: clean,
+                    history: safeHistory
+                })
+            });
+
+            let payload = null;
             try {
-                const res = await fetch(`/api/geo/search?q=${encodeURIComponent(extractedPlace)}&limit=3`, {
-                    credentials: "include",
-                });
-                if (!res.ok) {
-                    return {
-                        ok: false,
-                        text: `Travel search service is currently unavailable (HTTP ${res.status}). Please try again shortly or browse Destinations directly.`,
-                        links: [{ label: "Browse Destinations", href: "search.html" }]
-                    };
-                }
-                const payload = await res.json();
-                const places = payload?.data?.places || [];
-                if (places.length > 0) {
-                    const top = places[0];
-                    const label = [top.name, top.country].filter(Boolean).join(", ");
-                    return {
-                        ok: true,
-                        text: `I found ${label}${top.formattedAddress ? ` (${top.formattedAddress})` : ""}. You can explore verified attractions, discover OpenStreetMap hotels nearby, or start building a day-by-day itinerary right away.`,
-                        links: [
-                            { label: `Explore ${top.name}`, href: `search.html?query=${encodeURIComponent(label)}` },
-                            { label: "Find Hotels", href: `recommendations.html?dest=${encodeURIComponent(label)}` },
-                            { label: "Start Itinerary", href: `planner.html?dest=${encodeURIComponent(label)}` }
-                        ]
-                    };
-                }
+                payload = await res.json();
             } catch {
+                payload = null;
+            }
+
+            if (!res.ok || !payload?.success) {
+                const errCode = payload?.error?.code || "";
+                const errMsg =
+                    typeof payload?.error?.message === "string" && payload.error.message.trim()
+                        ? payload.error.message.trim()
+                        : res.status === 429
+                            ? "Too many chat requests. Please wait a moment and try again."
+                            : "The AI Travel Assistant is temporarily unavailable. Please try again.";
+                const retryable =
+                    payload?.error?.details && typeof payload.error.details.retryable === "boolean"
+                        ? payload.error.details.retryable
+                        : res.status !== 422 && errCode !== "GEMINI_NOT_CONFIGURED";
+
                 return {
                     ok: false,
-                    text: "Unable to reach the TripPlanner destination service right now. Check your connection and try again.",
+                    retryable,
+                    code: errCode || `HTTP_${res.status}`,
+                    text: errMsg,
                     links: []
                 };
             }
-        }
 
-        return {
-            ok: true,
-            text: "I can help with curated city guides (Goa, Dubai, Paris, Kyoto, Tokyo, Bali, Agra), live worldwide destination lookups, hotel discovery, and trip budgeting. Try typing any city name or asking about budget planning.",
-            links: [
-                { label: "Destinations", href: "search.html" },
-                { label: "Hotels & Flights", href: "recommendations.html" },
-                { label: "Budget", href: "budget.html" }
-            ]
-        };
+            const replyText =
+                typeof payload?.data?.reply === "string" ? payload.data.reply.trim() : "";
+
+            if (!replyText) {
+                return {
+                    ok: false,
+                    retryable: true,
+                    code: "EMPTY_REPLY",
+                    text: "The AI Travel Assistant returned an empty response. Please try again.",
+                    links: []
+                };
+            }
+
+            return {
+                ok: true,
+                retryable: false,
+                code: "OK",
+                model: payload?.data?.model || "",
+                text: replyText,
+                links: Array.isArray(payload?.data?.links) ? payload.data.links : []
+            };
+        } catch {
+            return {
+                ok: false,
+                retryable: true,
+                code: "NETWORK_ERROR",
+                text: "Unable to reach the TripPlanner AI service right now. Check your connection and try again.",
+                links: []
+            };
+        }
     }
 
     // Custom minimal TripPlanner Travel Assistant icon (location pin + compass needle + speech tail)
@@ -820,7 +793,7 @@
         stream.className = "tp-assistant-stream";
         stream.setAttribute("aria-live", "polite");
 
-        const appendWidgetMsg = (text, variant = "is-bot", links = []) => {
+        const appendWidgetMsg = (text, variant = "is-bot", links = [], retryPrompt = null) => {
             const msg = document.createElement("div");
             msg.className = `tp-assistant-msg ${variant}`;
             const p = document.createElement("div");
@@ -840,13 +813,26 @@
                 msg.appendChild(linksRow);
             }
 
+            if (retryPrompt && variant === "is-error") {
+                const retryBtn = document.createElement("button");
+                retryBtn.type = "button";
+                retryBtn.className = "tp-assistant-retry-btn";
+                retryBtn.textContent = "Retry";
+                retryBtn.addEventListener("click", () => {
+                    if (isResponding) return;
+                    msg.remove();
+                    submitPrompt(retryPrompt, { isRetry: true });
+                });
+                msg.appendChild(retryBtn);
+            }
+
             stream.appendChild(msg);
             stream.scrollTop = stream.scrollHeight;
             return msg;
         };
 
         appendWidgetMsg(
-            "Welcome to TripPlanner. Ask about any city worldwide, daily trip budgets, or verified hotel discovery.",
+            "Welcome to TripPlanner. Ask about destinations, day-by-day itineraries, hotels, local transport, or trip budgets.",
             "is-bot",
             [
                 { label: "Browse Destinations", href: "search.html" },
@@ -857,11 +843,13 @@
         // Input form
         const form = document.createElement("form");
         form.className = "tp-assistant-form";
+        form.noValidate = true;
         const input = document.createElement("input");
         input.type = "text";
         input.className = "tp-assistant-input";
         input.placeholder = "Ask about a city, budget, or hotels...";
         input.setAttribute("aria-label", "Message Travel Assistant");
+        input.maxLength = MAX_CHAT_CLIENT_INPUT_LENGTH;
         input.autocomplete = "off";
 
         const sendBtn = document.createElement("button");
@@ -872,26 +860,80 @@
         form.appendChild(input);
         form.appendChild(sendBtn);
 
-        let isResponding = false;
-        const submitPrompt = async (promptText) => {
-            const trimmed = String(promptText || "").trim();
-            if (!trimmed || isResponding) return;
+        const hintEl = document.createElement("div");
+        hintEl.className = "tp-assistant-input-hint";
+        hintEl.setAttribute("role", "status");
+        hintEl.setAttribute("aria-live", "polite");
 
+        const showWidgetHint = (message) => {
+            hintEl.textContent = message;
+            hintEl.classList.add("is-visible");
+        };
+        const clearWidgetHint = () => {
+            hintEl.textContent = "";
+            hintEl.classList.remove("is-visible");
+        };
+
+        input.addEventListener("input", clearWidgetHint);
+
+        let isResponding = false;
+        const widgetHistory = [];
+
+        const submitPrompt = async (promptText, options = {}) => {
+            const trimmed = String(promptText || "").trim();
+            if (isResponding) return;
+            if (!trimmed) {
+                showWidgetHint("Please enter a travel question first.");
+                input.focus();
+                return;
+            }
+            if (trimmed.length > MAX_CHAT_CLIENT_INPUT_LENGTH) {
+                showWidgetHint(`Please keep your message under ${MAX_CHAT_CLIENT_INPUT_LENGTH} characters.`);
+                input.focus();
+                return;
+            }
+
+            clearWidgetHint();
             isResponding = true;
             sendBtn.disabled = true;
-            appendWidgetMsg(trimmed, "is-user");
-            const typingEl = appendWidgetMsg("Checking travel guidance...", "is-typing");
+            input.disabled = true;
+
+            if (!options.isRetry) {
+                appendWidgetMsg(trimmed, "is-user");
+            }
+            const typingEl = appendWidgetMsg("Thinking...", "is-typing");
 
             try {
-                const result = await resolveTravelAssistantReply(trimmed);
+                const result = await resolveTravelAssistantReply(trimmed, widgetHistory);
                 typingEl.remove();
-                appendWidgetMsg(result.text, result.ok ? "is-bot" : "is-error", result.links || []);
+                if (result.ok) {
+                    widgetHistory.push({ role: "user", content: trimmed });
+                    widgetHistory.push({ role: "assistant", content: result.text });
+                    if (widgetHistory.length > MAX_CHAT_CLIENT_HISTORY) {
+                        widgetHistory.splice(0, widgetHistory.length - MAX_CHAT_CLIENT_HISTORY);
+                    }
+                    appendWidgetMsg(result.text, "is-bot", result.links || []);
+                } else {
+                    appendWidgetMsg(
+                        result.text,
+                        "is-error",
+                        result.links || [],
+                        result.retryable !== false ? trimmed : null
+                    );
+                }
             } catch {
                 typingEl.remove();
-                appendWidgetMsg("The travel assistant could not complete that request. Please try again.", "is-error");
+                appendWidgetMsg(
+                    "The travel assistant could not complete that request. Please try again.",
+                    "is-error",
+                    [],
+                    trimmed
+                );
             } finally {
                 isResponding = false;
                 sendBtn.disabled = false;
+                input.disabled = false;
+                input.focus();
             }
         };
 
@@ -907,7 +949,11 @@
         form.addEventListener("submit", (e) => {
             e.preventDefault();
             const val = input.value.trim();
-            if (!val) return;
+            if (!val) {
+                showWidgetHint("Please enter a travel question first.");
+                input.focus();
+                return;
+            }
             input.value = "";
             submitPrompt(val);
         });
@@ -915,6 +961,7 @@
         panel.appendChild(header);
         panel.appendChild(chipsBar);
         panel.appendChild(stream);
+        panel.appendChild(hintEl);
         panel.appendChild(form);
 
         // Launcher button + tooltip

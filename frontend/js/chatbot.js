@@ -2,16 +2,37 @@
  * TripPlanner 2.0 - Travel Assistant Page Controller
  * Path: js/chatbot.js
  *
- * Reuses the shared TripUI.resolveTravelAssistantReply conversation engine
- * so the dedicated chatbot.html page and the floating bottom-right Travel Assistant
- * widget maintain identical behavior, loading states, and error handling.
+ * Reuses the shared TripUI.resolveTravelAssistantReply (server-side Gemini /api/chat)
+ * engine so the dedicated chatbot.html page and the floating bottom-right Travel Assistant
+ * widget maintain identical multi-turn context, loading states, error handling, and retry.
  */
 
 let isChatRequestPending = false;
+const MAX_CHAT_HISTORY_ENTRIES = 10;
+const MAX_CHAT_INPUT_CHARS = 1000;
+const chatConversationHistory = [];
+
+function showChatInputHint(message) {
+    const hint = document.getElementById('chat-input-feedback');
+    if (!hint) return;
+    hint.textContent = message;
+    hint.classList.add('is-visible');
+}
+
+function clearChatInputHint() {
+    const hint = document.getElementById('chat-input-feedback');
+    if (!hint) return;
+    hint.textContent = '';
+    hint.classList.remove('is-visible');
+}
 
 document.addEventListener('DOMContentLoaded', () => {
     if (window.TripUI) {
         window.TripUI.syncNavbarSession();
+    }
+    const inputField = document.getElementById('chat-message-field');
+    if (inputField) {
+        inputField.addEventListener('input', clearChatInputHint);
     }
 });
 
@@ -23,8 +44,19 @@ async function handleUserMessageSubmit(event) {
     if (!inputField) return;
 
     const userRawText = inputField.value.trim();
-    if (!userRawText) return;
+    if (!userRawText) {
+        showChatInputHint('Please enter a travel question before sending.');
+        inputField.focus();
+        return;
+    }
 
+    if (userRawText.length > MAX_CHAT_INPUT_CHARS) {
+        showChatInputHint(`Please keep your message under ${MAX_CHAT_INPUT_CHARS} characters.`);
+        inputField.focus();
+        return;
+    }
+
+    clearChatInputHint();
     inputField.value = '';
     await sendAssistantQuery(userRawText);
 }
@@ -40,7 +72,7 @@ function appendTypingIndicator() {
     bubble.className = 'msg-bubble';
     bubble.style.color = 'var(--text-light)';
     bubble.style.fontStyle = 'italic';
-    bubble.textContent = 'Checking travel guidance...';
+    bubble.textContent = 'Thinking...';
 
     rowWrapper.appendChild(bubble);
     streamContainer.appendChild(rowWrapper);
@@ -48,7 +80,7 @@ function appendTypingIndicator() {
     return rowWrapper;
 }
 
-function appendMessageBubble(textContent, messageModeClass, links = [], isError = false) {
+function appendMessageBubble(textContent, messageModeClass, links = [], isError = false, retryPrompt = null) {
     const streamContainer = document.getElementById('chat-stream-viewport');
     if (!streamContainer) return;
 
@@ -80,31 +112,68 @@ function appendMessageBubble(textContent, messageModeClass, links = [], isError 
         bubble.appendChild(linksRow);
     }
 
+    if (isError && retryPrompt) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'tp-assistant-retry-btn';
+        retryBtn.textContent = 'Retry';
+        retryBtn.addEventListener('click', () => {
+            if (isChatRequestPending) return;
+            rowWrapper.remove();
+            sendAssistantQuery(retryPrompt, { isRetry: true });
+        });
+        bubble.appendChild(retryBtn);
+    }
+
     rowWrapper.appendChild(bubble);
     streamContainer.appendChild(rowWrapper);
     streamContainer.scrollTop = streamContainer.scrollHeight;
 }
 
-async function sendAssistantQuery(rawUserString) {
+async function sendAssistantQuery(rawUserString, options = {}) {
+    const cleanPrompt = String(rawUserString || '').trim();
+    if (!cleanPrompt || isChatRequestPending) return;
+
     const sendBtn = document.querySelector('#chat-input-form .btn-send-msg');
+    const inputField = document.getElementById('chat-message-field');
+    clearChatInputHint();
     isChatRequestPending = true;
     if (sendBtn) sendBtn.disabled = true;
+    if (inputField) inputField.disabled = true;
 
-    appendMessageBubble(rawUserString, 'user-mode');
+    if (!options.isRetry) {
+        appendMessageBubble(cleanPrompt, 'user-mode');
+    }
     const typingRow = appendTypingIndicator();
 
     try {
         if (window.TripUI && typeof window.TripUI.resolveTravelAssistantReply === 'function') {
-            const result = await window.TripUI.resolveTravelAssistantReply(rawUserString);
+            const result = await window.TripUI.resolveTravelAssistantReply(cleanPrompt, chatConversationHistory);
             if (typingRow) typingRow.remove();
-            appendMessageBubble(result.text, 'assistant-mode', result.links || [], !result.ok);
+            if (result.ok) {
+                chatConversationHistory.push({ role: 'user', content: cleanPrompt });
+                chatConversationHistory.push({ role: 'assistant', content: result.text });
+                if (chatConversationHistory.length > MAX_CHAT_HISTORY_ENTRIES) {
+                    chatConversationHistory.splice(0, chatConversationHistory.length - MAX_CHAT_HISTORY_ENTRIES);
+                }
+                appendMessageBubble(result.text, 'assistant-mode', result.links || [], false);
+            } else {
+                appendMessageBubble(
+                    result.text,
+                    'assistant-mode',
+                    result.links || [],
+                    true,
+                    result.retryable !== false ? cleanPrompt : null
+                );
+            }
         } else {
             if (typingRow) typingRow.remove();
             appendMessageBubble(
                 'Travel Assistant service is unavailable. Please reload the page and try again.',
                 'assistant-mode',
                 [],
-                true
+                true,
+                cleanPrompt
             );
         }
     } catch {
@@ -113,11 +182,16 @@ async function sendAssistantQuery(rawUserString) {
             'Unable to process your travel request right now. Please try again.',
             'assistant-mode',
             [],
-            true
+            true,
+            cleanPrompt
         );
     } finally {
         isChatRequestPending = false;
         if (sendBtn) sendBtn.disabled = false;
+        if (inputField) {
+            inputField.disabled = false;
+            inputField.focus();
+        }
     }
 }
 

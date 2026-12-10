@@ -278,10 +278,11 @@
             </div>
 
             <footer class="chat-input-dock">
-                <form id="chat-input-form" class="input-form-wrapper" onsubmit="handleUserMessageSubmit(event)">
-                    <input type="text" id="chat-message-field" class="chat-text-input" placeholder="Ask about destinations, daily budgets, best neighborhoods..." autocomplete="off" required>
+                <form id="chat-input-form" class="input-form-wrapper" onsubmit="handleUserMessageSubmit(event)" novalidate>
+                    <input type="text" id="chat-message-field" class="chat-text-input" placeholder="Ask about destinations, daily budgets, best neighborhoods..." maxlength="1000" autocomplete="off" required>
                     <button type="submit" class="btn-send-msg" aria-label="Send message">➔</button>
                 </form>
+                <div id="chat-input-feedback" class="tp-assistant-input-hint" role="status" aria-live="polite"></div>
             </footer>
         </main>
     </div>
