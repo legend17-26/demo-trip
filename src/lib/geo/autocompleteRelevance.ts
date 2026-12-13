@@ -192,6 +192,35 @@ export function normalizePlaceType(place: NormalizedPlace): PlaceTypeLabel {
   return "place";
 }
 
+const EXPLICIT_POI_OR_ADDRESS_REGEX =
+  /\b(\d{1,5}|road|rd|street|st|avenue|ave|lane|ln|highway|hwy|marg|boulevard|blvd|cross|sector|phase|palace|temple|shrine|church|mosque|beach|fort|castle|museum|gallery|park|garden|falls|waterfall|zoo|aquarium|lake|hill|hills|peak|mountain|airport|station|hotel|resort|hostel|inn|lodge|mall|market|cafe|restaurant|hospital|university|college)\b/i;
+
+const NON_DESTINATION_SUBCATEGORY_REGEX =
+  /^(amenity|shop|highway|office|craft|healthcare|building|railway|aeroway|public_transport|finance|landuse|man_made|barrier|emergency|power):|^(street|postcode|building|amenity|house|other)$/i;
+
+export function isExplicitPoiOrAddressQuery(rawQuery: string): boolean {
+  const q = (rawQuery || "").trim();
+  if (!q) return false;
+  return EXPLICIT_POI_OR_ADDRESS_REGEX.test(q);
+}
+
+export function isNonDestinationInfrastructure(place: NormalizedPlace): boolean {
+  const fc = (place.featureCode || "").toUpperCase();
+  if (fc && NON_DESTINATION_FEATURE_CODES.has(fc)) return true;
+
+  const sub = (place.subcategory || "").toLowerCase().trim();
+  if (sub && NON_DESTINATION_SUBCATEGORY_REGEX.test(sub)) {
+    // Allow boundary/place administrative entries even if subcategory is generic
+    const pType = normalizePlaceType(place);
+    if (pType === "country" || pType === "state" || pType === "region" || pType === "city") {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
+}
+
 function getPlaceRichnessScore(place: NormalizedPlace): number {
   let score = 0;
   const pType = normalizePlaceType(place);
@@ -201,7 +230,11 @@ function getPlaceRichnessScore(place: NormalizedPlace): number {
   else if (pType === "region") score += 28;
   else if (pType === "attraction") score += 22;
 
-  if (place.provider === "geoapify") score += 20;
+  if (place.provider === "geoapify") score += 25;
+  // Prefer live geocoded city-center coordinates over coarse ISO directory fallback entries
+  if (place.placeId?.startsWith("iso:")) score -= 18;
+  if (place.placeId?.startsWith("openmeteo:")) score += 14;
+  if (place.placeId?.startsWith("photon:") && place.subcategory === "place:city") score += 16;
   if (place.country) score += 10;
   if (place.countryCode) score += 8;
   if (place.region) score += 8;
@@ -249,6 +282,22 @@ export function deduplicateAutocompletePlaces(places: NormalizedPlace[]): Normal
       }
       if ((exType === "state" || candType === "state") && exType === candType) {
         return true;
+      }
+      // Collapse city vs local_authority / region duplicate with identical name in same state
+      if (
+        exRegion &&
+        candRegion &&
+        exRegion === candRegion &&
+        (exType === "city" || exType === "region" || exType === "place") &&
+        (candType === "city" || candType === "region" || candType === "place")
+      ) {
+        const distSameState = calculateDistanceKm(
+          existing.latitude,
+          existing.longitude,
+          candidate.latitude,
+          candidate.longitude
+        );
+        if (distSameState <= 40) return true;
       }
 
       // Close geographic coordinates for identical name in same country (within 35 km)
@@ -376,8 +425,14 @@ export function rankAutocompletePlaces(
   const rawNorm = normalizeGeoText(parsed.rawQuery);
   if (!qNorm || places.length === 0) return [];
 
+  const wantsPoiOrAddress = isExplicitPoiOrAddressQuery(parsed.rawQuery);
+
   const validAndUnique = deduplicateAutocompletePlaces(
-    places.filter(isConsistentAdministrativePlace)
+    places.filter((p) => {
+      if (!isConsistentAdministrativePlace(p)) return false;
+      if (!wantsPoiOrAddress && isNonDestinationInfrastructure(p)) return false;
+      return true;
+    })
   );
   if (validAndUnique.length === 0) return [];
 
@@ -392,11 +447,14 @@ export function rankAutocompletePlaces(
 
     let score = 0;
     let isExactName = false;
+    let isDirectNameMatch = false;
+    let isCityInsideSearchedState = false;
 
     // 1. Primary text match against normalized place query
     if (nameNorm === qNorm) {
       score += 1000;
       isExactName = true;
+      isDirectNameMatch = true;
       // Slight tie-breaker for exact accent/diacritic match (e.g. "Goa" over "Goá")
       if (place.name.trim().toLowerCase() === parsed.placeQuery.trim().toLowerCase()) {
         score += 25;
@@ -404,35 +462,54 @@ export function rankAutocompletePlaces(
     } else if (pType === "state" && regionNorm === qNorm) {
       score += 960;
       isExactName = true;
+      isDirectNameMatch = true;
     } else if (nameNorm.startsWith(qNorm)) {
-      score += 640 - Math.min(180, (nameNorm.length - qNorm.length) * 6);
-    } else if (new RegExp(`(^|\\s)${escapeRegExp(qNorm)}`, "i").test(nameNorm)) {
+      const extraChars = nameNorm.length - qNorm.length;
+      const nextChar = nameNorm.charAt(qNorm.length);
+      const isWholeWordPrefix = nextChar === " " || nextChar === "";
+      // Whole-word prefix (e.g. "Mysuru District") scores much higher than unrelated longer words
+      score += (isWholeWordPrefix ? 680 : 540) - Math.min(200, extraChars * 8);
+      isDirectNameMatch = true;
+    } else if (new RegExp(`(^|\\s)${escapeRegExp(qNorm)}(\\s|$)`, "i").test(nameNorm)) {
       score += 420;
+      isDirectNameMatch = true;
     } else if (new RegExp(`\\b${escapeRegExp(qNorm)}`, "i").test(nameNorm)) {
-      score += 310;
-    } else if (nameNorm.includes(qNorm)) {
-      score += 210;
+      score += 290;
+      isDirectNameMatch = true;
     } else if (
       regionNorm === qNorm &&
       (pType === "city" || pType === "locality")
     ) {
       // Major cities inside a searched state (e.g. Panaji / Margao inside Goa, India)
       score += 560;
+      isCityInsideSearchedState = true;
+    } else if (
+      qNorm.length >= 4 &&
+      nameNorm.includes(qNorm)
+    ) {
+      score += 180;
+      isDirectNameMatch = true;
     } else if (
       qNorm.split(" ").length > 1 &&
       qNorm.split(" ").every((w) => nameNorm.includes(w) || addressNorm.includes(w))
     ) {
       score += 180;
-    } else if (cityNorm.includes(qNorm) || regionNorm.includes(qNorm) || addressNorm.includes(qNorm)) {
-      score += 100;
+      isDirectNameMatch = true;
+    } else if (wantsPoiOrAddress && (cityNorm.includes(qNorm) || regionNorm.includes(qNorm) || addressNorm.includes(qNorm))) {
+      score += 80;
     } else {
-      // Unrelated fuzzy/phonetic result (e.g., "Genoa" for "Goa" or "Tonggoch'ado-ri" for "Tokyo")
-      score -= 650;
+      // Unrelated place name (e.g. "Tirumala" on a street mentioning "Mysuru", or "Genoa" for "Goa")
+      score -= 850;
     }
 
     // Penalize unrelated shorter names that don't contain the query
     if (qNorm.length > nameNorm.length && !nameNorm.includes(qNorm) && !regionNorm.includes(qNorm)) {
       score -= 700;
+    }
+
+    // Penalize generic POIs/attractions/venues when the user searched a city/state/country name
+    if (!wantsPoiOrAddress && (pType === "attraction" || pType === "place")) {
+      score -= 420;
     }
 
     // 2. Additional qualifier tokens (e.g. state in "Panaji, Goa, India")
@@ -488,6 +565,10 @@ export function rankAutocompletePlaces(
         country: place.country || getCountryByCode(placeCc)?.name || placeCc,
       },
       score,
+      isExactName,
+      isDirectNameMatch,
+      isCityInsideSearchedState,
+      pType,
       matchesExplicitCountry: Boolean(
         parsed.explicitCountryCode &&
           (placeCc === parsed.explicitCountryCode ||
@@ -503,6 +584,22 @@ export function rankAutocompletePlaces(
     if (inRequestedCountry.length > 0) {
       filtered = inRequestedCountry;
     }
+  }
+
+  // When a strong destination-level match (country/state/city/region) exists and the user did NOT ask for a POI/address,
+  // exclude unrelated POIs/attractions and non-matching place names so city-level autocomplete stays clean and accurate.
+  const hasStrongDestination = filtered.some(
+    (s) =>
+      s.isDirectNameMatch &&
+      (s.pType === "country" || s.pType === "state" || s.pType === "city" || s.pType === "region")
+  );
+  if (!wantsPoiOrAddress && hasStrongDestination) {
+    filtered = filtered.filter(
+      (s) =>
+        (s.isDirectNameMatch || s.isCityInsideSearchedState) &&
+        s.pType !== "attraction" &&
+        s.pType !== "place"
+    );
   }
 
   return filtered.sort((a, b) => b.score - a.score).map((s) => s.place);

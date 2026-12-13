@@ -4,8 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Worldwide Destination Explorer — TripPlanner</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://unpkg.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
+    <link rel="preload" as="image" href="images/hero-slides/alpine-lake.jpg" fetchpriority="high">
     <link rel="stylesheet" href="css/style.css">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""></noscript>
     <style>
         /* Destinations Hero Section & Animated Travel Background Slideshow */
         .dest-hero {
@@ -1780,25 +1786,25 @@
             </div>
         </nav>
 
-        <!-- Background Slideshow Track -->
+        <!-- Background Slideshow Track (Slide 0 eager; slides 1-5 lazy-loaded on demand) -->
         <div class="dest-hero-slideshow" id="dest-hero-slideshow" aria-hidden="true">
             <div class="dest-hero-slide is-active" data-index="0">
                 <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/alpine-lake.jpg');"></div>
             </div>
             <div class="dest-hero-slide" data-index="1">
-                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/tropical-beach.jpg');"></div>
+                <div class="dest-hero-slide-bg" data-bg="images/hero-slides/tropical-beach.jpg"></div>
             </div>
             <div class="dest-hero-slide" data-index="2">
-                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/lush-waterfall.jpg');"></div>
+                <div class="dest-hero-slide-bg" data-bg="images/hero-slides/lush-waterfall.jpg"></div>
             </div>
             <div class="dest-hero-slide" data-index="3">
-                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/eiffel-landmark.jpg');"></div>
+                <div class="dest-hero-slide-bg" data-bg="images/hero-slides/eiffel-landmark.jpg"></div>
             </div>
             <div class="dest-hero-slide" data-index="4">
-                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/coastal-santorini.jpg');"></div>
+                <div class="dest-hero-slide-bg" data-bg="images/hero-slides/coastal-santorini.jpg"></div>
             </div>
             <div class="dest-hero-slide" data-index="5">
-                <div class="dest-hero-slide-bg" style="background-image: url('images/hero-slides/kyoto-city.jpg');"></div>
+                <div class="dest-hero-slide-bg" data-bg="images/hero-slides/kyoto-city.jpg"></div>
             </div>
         </div>
 
@@ -2136,7 +2142,7 @@
         </div>
     </footer>
 
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
     <script src="js/ui-utils.js"></script>
     <script src="js/destinations.js"></script>
 </body>

@@ -1,4 +1,9 @@
-import { calculateDistanceKm, isValidCoordinate } from "@/lib/geo/coordinates";
+import {
+  calculateDistanceKm,
+  calculateExactDistanceKm,
+  isValidCoordinate,
+  isValidNonZeroCoordinate,
+} from "@/lib/geo/coordinates";
 import {
   AccommodationCategory,
   AccommodationCategoryFilter,
@@ -9,17 +14,19 @@ import {
 } from "@/lib/hotels/types";
 import { validateOfficialWebsiteUrl } from "@/lib/hotels/websiteValidation";
 
-const USER_AGENT = "TripPlannerApp/2.0 (https://tripplanner.local; contact@tripplanner.local)";
+const USER_AGENT = "TripPlanner/2.0 (https://demo-trip-nine.vercel.app; support@tripplanner.app)";
 const DEFAULT_OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-  "https://lz4.overpass-api.de/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
+  "https://lz4.overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
 ];
+const OSM_NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 
-// Deprioritize recently failed/rate-limited mirrors for 60s to speed up failover
+// Deprioritize recently failed/rate-limited mirrors (60s) or banned/HTML mirrors (10m)
 const endpointCooldownUntil = new Map<string, number>();
 const ENDPOINT_COOLDOWN_MS = 60 * 1000;
+const ENDPOINT_LONG_COOLDOWN_MS = 10 * 60 * 1000;
 
 export interface OverpassElement {
   type: OsmElementType | string;
@@ -36,6 +43,8 @@ export interface OverpassResponse {
   version?: number;
   generator?: string;
   elements?: OverpassElement[];
+  error?: string;
+  remark?: string;
 }
 
 export class OverpassError extends Error {
@@ -142,6 +151,9 @@ function cleanTag(value?: string | null): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+const OSM_DISALLOWED_IMAGE_REGEX =
+  /(montage|collage|locator|location[_ -]?map|district[_ -]?map|coat[_ -]of[_ -]arms|logo|icon|emblem|flag)/i;
+
 export function extractOsmImageUrl(tags: Record<string, string | undefined>): {
   imageUrl: string | null;
   imageAttribution: string | null;
@@ -151,7 +163,9 @@ export function extractOsmImageUrl(tags: Record<string, string | undefined>): {
   if (directImage && /^https:\/\//i.test(directImage) && !/[\s<>"']/.test(directImage)) {
     try {
       const parsed = new URL(directImage);
-      if (parsed.protocol === "https:") {
+      const pathLower = parsed.pathname.toLowerCase();
+      const isBadExt = /\.(svg|pdf|tif|tiff|ogg|webm|mp4|html?)(?:$|\?)/i.test(pathLower);
+      if (parsed.protocol === "https:" && !isBadExt && !OSM_DISALLOWED_IMAGE_REGEX.test(pathLower)) {
         return {
           imageUrl: parsed.toString(),
           imageAttribution: "OpenStreetMap mapped image",
@@ -166,7 +180,11 @@ export function extractOsmImageUrl(tags: Record<string, string | undefined>): {
   const commons = cleanTag(tags.wikimedia_commons);
   if (commons && /^File:/i.test(commons)) {
     const fileName = commons.replace(/^File:/i, "").trim().replace(/\s+/g, "_");
-    if (fileName && !/\.(svg|pdf|ogg|webm|mp4)$/i.test(fileName)) {
+    if (
+      fileName &&
+      /\.(jpe?g|png|webp)$/i.test(fileName) &&
+      !OSM_DISALLOWED_IMAGE_REGEX.test(fileName)
+    ) {
       const thumbUrl = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(fileName)}?width=800`;
       const sourceUrl = `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(fileName)}`;
       return {
@@ -320,13 +338,16 @@ function richnessScore(hotel: NormalizedHotel): number {
 }
 
 /**
- * Deduplicates OSM accommodations by stable OSM ID and by normalized name within ~120m proximity
- * (common in OSM when both a building way and an entrance/POI node exist for the same hotel).
+ * Deduplicates OSM accommodations by stable OSM ID, by exact normalized coordinate key + name,
+ * and by normalized name within ~150m proximity (common in OSM when both a building way
+ * and an entrance/POI node exist for the same hotel).
  */
 export function deduplicateHotels(hotels: NormalizedHotel[]): NormalizedHotel[] {
   const byOsmId = new Map<string, NormalizedHotel>();
   for (const h of hotels) {
-    if (!byOsmId.has(h.id)) {
+    if (!isValidNonZeroCoordinate(h.latitude, h.longitude)) continue;
+    const prev = byOsmId.get(h.id);
+    if (!prev || richnessScore(h) > richnessScore(prev)) {
       byOsmId.set(h.id, h);
     }
   }
@@ -334,16 +355,19 @@ export function deduplicateHotels(hotels: NormalizedHotel[]): NormalizedHotel[] 
   const deduped: NormalizedHotel[] = [];
   for (const candidate of byOsmId.values()) {
     const normName = candidate.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const candCoordKey = `${candidate.latitude.toFixed(4)}:${candidate.longitude.toFixed(4)}`;
     const existingIdx = deduped.findIndex((existing) => {
       const existingNorm = existing.name.toLowerCase().replace(/[^a-z0-9]/g, "");
       if (existingNorm !== normName) return false;
-      const distKm = calculateDistanceKm(
+      const existingCoordKey = `${existing.latitude.toFixed(4)}:${existing.longitude.toFixed(4)}`;
+      if (existingCoordKey === candCoordKey) return true;
+      const distKm = calculateExactDistanceKm(
         existing.latitude,
         existing.longitude,
         candidate.latitude,
         candidate.longitude
       );
-      return distKm <= 0.15;
+      return distKm !== null && distKm <= 0.15;
     });
 
     if (existingIdx === -1) {
@@ -354,6 +378,59 @@ export function deduplicateHotels(hotels: NormalizedHotel[]): NormalizedHotel[] 
   }
 
   return deduped;
+}
+
+/**
+ * Strictly enforces Haversine radius filtering (exactDistanceKm <= radiusKm) after
+ * normalization, rejecting invalid or (0,0) coordinates and recalculating displayed
+ * distance from the exact same reference center used for filtering.
+ */
+export function filterHotelsStrictlyWithinRadius(
+  hotels: NormalizedHotel[],
+  referenceCenter: { latitude: number; longitude: number },
+  radiusKm: number,
+  categoryFilter: AccommodationCategoryFilter = "all"
+): NormalizedHotel[] {
+  if (
+    !isValidNonZeroCoordinate(referenceCenter.latitude, referenceCenter.longitude) ||
+    !Number.isFinite(radiusKm) ||
+    radiusKm <= 0
+  ) {
+    return [];
+  }
+
+  const verified: Array<{ hotel: NormalizedHotel; exactDistanceKm: number }> = [];
+
+  for (const hotel of deduplicateHotels(hotels || [])) {
+    if (!hotel || !hotel.name?.trim()) continue;
+    if (!normalizeAccommodationCategory(hotel.category)) continue;
+    if (categoryFilter !== "all" && hotel.category !== categoryFilter) continue;
+    if (!isValidNonZeroCoordinate(hotel.latitude, hotel.longitude)) continue;
+
+    const exactDist = calculateExactDistanceKm(
+      referenceCenter.latitude,
+      referenceCenter.longitude,
+      hotel.latitude,
+      hotel.longitude
+    );
+    if (exactDist === null || exactDist > radiusKm) continue;
+
+    verified.push({
+      exactDistanceKm: exactDist,
+      hotel: {
+        ...hotel,
+        distanceKm: Math.round(exactDist * 10) / 10,
+      },
+    });
+  }
+
+  verified.sort((a, b) => {
+    const distDiff = a.exactDistanceKm - b.exactDistanceKm;
+    if (Math.abs(distDiff) > 0.05) return distDiff;
+    return richnessScore(b.hotel) - richnessScore(a.hotel);
+  });
+
+  return verified.map((entry) => entry.hotel);
 }
 
 export function parseOverpassElements(
@@ -408,11 +485,149 @@ export function buildOverpassHotelQuery(options: {
       ? `["tourism"~"^(hotel|hostel|motel|guest_house|apartment)$"]`
       : `["tourism"="${options.category}"]`;
 
-  return `[out:json][timeout:10];
+  return `[out:json][timeout:12];
 (
   nwr${tourismFilter}["name"](${south},${west},${north},${east});
 );
 out center tags ${safeLimit};`;
+}
+
+async function querySingleOverpassEndpoint(
+  endpoint: string,
+  query: string,
+  options: {
+    latitude: number;
+    longitude: number;
+    radiusKm: number;
+    category: AccommodationCategoryFilter;
+    limit: number;
+    timeoutMs: number;
+  },
+  externalSignal?: AbortSignal
+): Promise<NormalizedHotel[]> {
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        Accept: "application/json",
+        "User-Agent": USER_AGENT,
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+    });
+
+    if (res.status === 429) {
+      endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
+      throw new OverpassError(
+        "OpenStreetMap Overpass server is temporarily rate-limiting requests. Please retry shortly.",
+        "OVERPASS_RATE_LIMITED",
+        503
+      );
+    }
+
+    if (res.status === 504 || res.status === 408) {
+      endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
+      throw new OverpassError(
+        "OpenStreetMap Overpass query timed out. Try a smaller search radius or retry.",
+        "OVERPASS_TIMEOUT",
+        504
+      );
+    }
+
+    if (!res.ok) {
+      endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
+      throw new OverpassError(
+        "OpenStreetMap Overpass server is temporarily unavailable. Please try again.",
+        "OVERPASS_UNAVAILABLE",
+        503
+      );
+    }
+
+    const contentType = (res.headers?.get?.("content-type") || "").toLowerCase();
+    if (contentType && !contentType.includes("json")) {
+      endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_LONG_COOLDOWN_MS);
+      throw new OverpassError(
+        "OpenStreetMap Overpass endpoint returned a non-JSON response. Retrying fallback.",
+        "OVERPASS_UNAVAILABLE",
+        503
+      );
+    }
+
+    const json = (await res.json()) as OverpassResponse;
+    if (json && typeof json.error === "string" && json.error.trim().length > 0) {
+      const lowerErr = json.error.toLowerCase();
+      const cooldown = lowerErr.includes("banned")
+        ? ENDPOINT_LONG_COOLDOWN_MS
+        : ENDPOINT_COOLDOWN_MS;
+      endpointCooldownUntil.set(endpoint, Date.now() + cooldown);
+      throw new OverpassError(
+        "OpenStreetMap Overpass mirror rejected this query. Retrying fallback.",
+        "OVERPASS_UNAVAILABLE",
+        503
+      );
+    }
+    if (!json || !Array.isArray(json.elements)) {
+      endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
+      throw new OverpassError(
+        "OpenStreetMap Overpass response was malformed.",
+        "OVERPASS_UNAVAILABLE",
+        503
+      );
+    }
+
+    endpointCooldownUntil.delete(endpoint);
+
+    const parsed = parseOverpassElements(
+      json.elements,
+      { latitude: options.latitude, longitude: options.longitude },
+      options.category
+    );
+    const strict = filterHotelsStrictlyWithinRadius(
+      parsed,
+      { latitude: options.latitude, longitude: options.longitude },
+      options.radiusKm,
+      options.category
+    );
+
+    return strict.slice(0, options.limit);
+  } catch (err) {
+    if (err instanceof OverpassError) {
+      throw err;
+    }
+    if (externalSignal?.aborted) {
+      throw new OverpassError("Request superseded by faster mirror.", "OVERPASS_UNAVAILABLE", 503);
+    }
+    endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
+    if ((err as Error)?.name === "AbortError") {
+      throw new OverpassError(
+        "OpenStreetMap Overpass request timed out. Try a smaller search radius or retry.",
+        "OVERPASS_TIMEOUT",
+        504
+      );
+    }
+    throw new OverpassError(
+      "Unable to reach OpenStreetMap Overpass server. Please check connectivity and retry.",
+      "OVERPASS_UNAVAILABLE",
+      503
+    );
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
 }
 
 async function fetchOverpassBatch(options: {
@@ -433,101 +648,41 @@ async function fetchOverpassBatch(options: {
   });
 
   let lastError: OverpassError | null = null;
+  const endpoints = options.endpoints;
 
-  for (const endpoint of options.endpoints) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  // Race top 2 healthy mirrors concurrently to avoid 15-25s sequential mirror stalls
+  const primaryWave = endpoints.slice(0, 2);
+  const secondaryWave = endpoints.slice(2);
 
+  if (primaryWave.length >= 2) {
+    const waveAbort = new AbortController();
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-          Accept: "application/json",
-          "User-Agent": USER_AGENT,
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-
-      if (res.status === 429) {
-        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
-        lastError = new OverpassError(
-          "OpenStreetMap Overpass server is temporarily rate-limiting requests. Please retry shortly.",
-          "OVERPASS_RATE_LIMITED",
-          503
-        );
-        continue;
-      }
-
-      if (res.status === 504 || res.status === 408) {
-        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
-        lastError = new OverpassError(
-          "OpenStreetMap Overpass query timed out. Try a smaller search radius or retry.",
-          "OVERPASS_TIMEOUT",
-          504
-        );
-        continue;
-      }
-
-      if (!res.ok) {
-        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
-        lastError = new OverpassError(
-          "OpenStreetMap Overpass server is temporarily unavailable. Please try again.",
-          "OVERPASS_UNAVAILABLE",
-          503
-        );
-        continue;
-      }
-
-      const contentType = (res.headers?.get?.("content-type") || "").toLowerCase();
-      if (contentType && !contentType.includes("json")) {
-        endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
-        lastError = new OverpassError(
-          "OpenStreetMap Overpass endpoint returned a non-JSON response. Retrying fallback.",
-          "OVERPASS_UNAVAILABLE",
-          503
-        );
-        continue;
-      }
-
-      const json = (await res.json()) as OverpassResponse;
-      if (!json || !Array.isArray(json.elements)) {
-        lastError = new OverpassError(
-          "OpenStreetMap Overpass response was malformed.",
-          "OVERPASS_UNAVAILABLE",
-          503
-        );
-        continue;
-      }
-
-      // Clear any previous cooldown on successful response
-      endpointCooldownUntil.delete(endpoint);
-
-      const parsed = parseOverpassElements(
-        json.elements,
-        { latitude: options.latitude, longitude: options.longitude },
-        options.category
-      ).filter((h) => h.distanceKm === null || h.distanceKm <= options.radiusKm + 0.1);
-
-      return parsed.slice(0, options.limit);
+      const winner = await Promise.any(
+        primaryWave.map((ep) => querySingleOverpassEndpoint(ep, query, options, waveAbort.signal))
+      );
+      waveAbort.abort();
+      return winner;
+    } catch (aggErr) {
+      const errors =
+        aggErr && typeof aggErr === "object" && "errors" in aggErr && Array.isArray((aggErr as { errors?: unknown[] }).errors)
+          ? (aggErr as { errors: unknown[] }).errors
+          : [aggErr];
+      const firstOverpass = errors.find((e): e is OverpassError => e instanceof OverpassError);
+      if (firstOverpass) lastError = firstOverpass;
+    }
+  } else if (primaryWave.length === 1) {
+    try {
+      return await querySingleOverpassEndpoint(primaryWave[0], query, options);
     } catch (err) {
-      endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_COOLDOWN_MS);
-      if ((err as Error)?.name === "AbortError") {
-        lastError = new OverpassError(
-          "OpenStreetMap Overpass request timed out. Try a smaller search radius or retry.",
-          "OVERPASS_TIMEOUT",
-          504
-        );
-      } else {
-        lastError = new OverpassError(
-          "Unable to reach OpenStreetMap Overpass server. Please check connectivity and retry.",
-          "OVERPASS_UNAVAILABLE",
-          503
-        );
-      }
-    } finally {
-      clearTimeout(timer);
+      if (err instanceof OverpassError) lastError = err;
+    }
+  }
+
+  for (const endpoint of secondaryWave) {
+    try {
+      return await querySingleOverpassEndpoint(endpoint, query, options);
+    } catch (err) {
+      if (err instanceof OverpassError) lastError = err;
     }
   }
 
@@ -541,13 +696,175 @@ async function fetchOverpassBatch(options: {
   );
 }
 
+interface NominatimHotelItem {
+  osm_type?: string;
+  osm_id?: number;
+  lat?: string;
+  lon?: string;
+  category?: string;
+  class?: string;
+  type?: string;
+  name?: string;
+  display_name?: string;
+  extratags?: Record<string, string | undefined>;
+  address?: Record<string, string | undefined>;
+}
+
+/**
+ * Polite OpenStreetMap Nominatim fallback used ONLY when all Overpass mirrors
+ * are overloaded, rate-limited, or blocked on serverless cloud IPs.
+ * Returns genuine OpenStreetMap ODbL accommodation records normalized through
+ * the exact same OSM parser, distance filter, and website validator.
+ */
+export async function queryOsmNominatimHotelsFallback(options: {
+  latitude: number;
+  longitude: number;
+  radiusKm: number;
+  category: AccommodationCategoryFilter;
+  limit: number;
+  searchQuery?: string;
+  timeoutMs?: number;
+}): Promise<NormalizedHotel[]> {
+  const safeRadius = Math.min(25000, Math.max(500, Math.round(options.radiusKm * 1000)));
+  const latDelta = safeRadius / 111320;
+  const cosLat = Math.max(0.1, Math.cos((options.latitude * Math.PI) / 180));
+  const lngDelta = safeRadius / (111320 * cosLat);
+
+  const south = Math.max(-90, options.latitude - latDelta).toFixed(6);
+  const north = Math.min(90, options.latitude + latDelta).toFixed(6);
+  const west = Math.max(-180, options.longitude - lngDelta).toFixed(6);
+  const east = Math.min(180, options.longitude + lngDelta).toFixed(6);
+
+  const categoryTerm =
+    options.category === "all"
+      ? "hotel"
+      : options.category === "guest_house"
+        ? "guest house"
+        : options.category;
+
+  const queryTerm =
+    options.searchQuery && options.searchQuery.trim().length >= 3
+      ? options.searchQuery.split(",")[0].trim()
+      : categoryTerm;
+
+  const url = new URL(OSM_NOMINATIM_SEARCH_URL);
+  url.searchParams.set("q", queryTerm);
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("addressdetails", "1");
+  url.searchParams.set("extratags", "1");
+  url.searchParams.set("bounded", "1");
+  url.searchParams.set("viewbox", `${west},${north},${east},${south}`);
+  url.searchParams.set("limit", String(Math.min(40, Math.max(12, options.limit * 2))));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 7000);
+
+  try {
+    const res = await fetch(url.toString(), {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": USER_AGENT,
+      },
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      throw new OverpassError(
+        "OpenStreetMap accommodation fallback is temporarily unavailable. Please retry shortly.",
+        res.status === 429 ? "OVERPASS_RATE_LIMITED" : "OVERPASS_UNAVAILABLE",
+        503
+      );
+    }
+
+    const rows = (await res.json()) as NominatimHotelItem[];
+    if (!Array.isArray(rows)) {
+      return [];
+    }
+
+    const elements: OverpassElement[] = [];
+    for (const row of rows) {
+      const osmClass = row?.category || row?.class;
+      if (!row || osmClass !== "tourism") continue;
+      const normalizedCat = normalizeAccommodationCategory(row.type);
+      if (!normalizedCat) continue;
+      const latNum = Number(row.lat);
+      const lonNum = Number(row.lon);
+      const osmId = Number(row.osm_id);
+      if (!Number.isFinite(latNum) || !Number.isFinite(lonNum) || !Number.isFinite(osmId)) continue;
+      const osmType: OsmElementType =
+        row.osm_type === "way" || row.osm_type === "relation" ? row.osm_type : "node";
+
+      const addr = row.address || {};
+      const extra = row.extratags || {};
+      const inferredName =
+        cleanTag(row.name) ||
+        cleanTag(addr.hotel) ||
+        cleanTag(addr.tourism) ||
+        cleanTag((row.display_name || "").split(",")[0]);
+      if (!inferredName) continue;
+
+      elements.push({
+        type: osmType,
+        id: osmId,
+        lat: latNum,
+        lon: lonNum,
+        tags: {
+          ...extra,
+          tourism: normalizedCat.category,
+          name: inferredName,
+          "addr:housenumber": extra["addr:housenumber"] || addr.house_number,
+          "addr:street": extra["addr:street"] || addr.road,
+          "addr:suburb": extra["addr:suburb"] || addr.suburb || addr.neighbourhood,
+          "addr:city": extra["addr:city"] || addr.city || addr.town || addr.village,
+          "addr:state": extra["addr:state"] || addr.state,
+          "addr:postcode": extra["addr:postcode"] || addr.postcode,
+          "addr:country": extra["addr:country"] || addr.country,
+        },
+      });
+    }
+
+    const parsed = parseOverpassElements(
+      elements,
+      { latitude: options.latitude, longitude: options.longitude },
+      options.category
+    );
+    const strict = filterHotelsStrictlyWithinRadius(
+      parsed,
+      { latitude: options.latitude, longitude: options.longitude },
+      options.radiusKm,
+      options.category
+    );
+
+    return strict.slice(0, options.limit);
+  } catch (err) {
+    if (err instanceof OverpassError) throw err;
+    if ((err as Error)?.name === "AbortError") {
+      throw new OverpassError(
+        "OpenStreetMap hotel discovery timed out. Try a smaller search radius or retry.",
+        "OVERPASS_TIMEOUT",
+        504
+      );
+    }
+    throw new OverpassError(
+      "Unable to reach OpenStreetMap hotel services. Please check connectivity and retry.",
+      "OVERPASS_UNAVAILABLE",
+      503
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function queryOverpassHotels(options: {
   latitude: number;
   longitude: number;
   radiusKm: number;
   category: AccommodationCategoryFilter;
   limit: number;
+  searchQuery?: string;
   timeoutMs?: number;
+  allowNominatimFallback?: boolean;
 }): Promise<NormalizedHotel[]> {
   if (
     !isValidCoordinate(options.latitude, options.longitude) ||
@@ -556,8 +873,12 @@ export async function queryOverpassHotels(options: {
     throw new Error("Invalid coordinates supplied to Overpass hotel query");
   }
 
-  const timeoutMs = options.timeoutMs ?? 8500;
+  const timeoutMs = options.timeoutMs ?? 6000;
   const endpoints = getConfiguredOverpassEndpoints();
+  const useNominatimFallback =
+    options.allowNominatimFallback !== undefined
+      ? options.allowNominatimFallback
+      : !(process.env.OVERPASS_API_URL || "").trim();
 
   try {
     return await fetchOverpassBatch({
@@ -570,27 +891,23 @@ export async function queryOverpassHotels(options: {
       endpoints,
     });
   } catch (err) {
-    // If a wide search timed out in a dense city, try a lighter 2.5 km central bbox on the primary mirror
-    if (
-      err instanceof OverpassError &&
-      err.code === "OVERPASS_TIMEOUT" &&
-      options.radiusKm > 3 &&
-      endpoints.length > 0
-    ) {
+    // Polite OpenStreetMap Nominatim fallback using the exact requested radius (never silently widening/shrinking)
+    if (err instanceof OverpassError && useNominatimFallback) {
       try {
-        return await fetchOverpassBatch({
+        return await queryOsmNominatimHotelsFallback({
           latitude: options.latitude,
           longitude: options.longitude,
-          radiusKm: 2.5,
+          radiusKm: options.radiusKm,
           category: options.category,
           limit: options.limit,
-          timeoutMs: Math.min(timeoutMs, 6500),
-          endpoints: endpoints.slice(0, 2),
+          searchQuery: options.searchQuery,
+          timeoutMs: 7500,
         });
       } catch {
         throw err;
       }
     }
+
     throw err;
   }
 }

@@ -109,25 +109,29 @@ export async function GET(req: NextRequest) {
       limit: parsed.limit,
     });
 
-    return jsonSuccess({
-      center: {
-        latitude: lat,
-        longitude: lng,
-        placeName: resolvedPlaceName,
-        country: resolvedCountryName,
-        countryCode: resolvedCountryCode,
+    return jsonSuccess(
+      {
+        center: {
+          latitude: lat,
+          longitude: lng,
+          placeName: resolvedPlaceName,
+          country: resolvedCountryName,
+          countryCode: resolvedCountryCode,
+        },
+        category: parsed.category,
+        sort: parsed.sort,
+        radiusKm: parsed.radiusKm,
+        offset: parsed.offset,
+        limit: parsed.limit,
+        hasMore: result.hasMore,
+        totalEstimate: result.totalEstimate ?? result.items.length,
+        provider: result.provider,
+        cached: result.cached,
+        places: result.items,
       },
-      category: parsed.category,
-      sort: parsed.sort,
-      radiusKm: parsed.radiusKm,
-      offset: parsed.offset,
-      limit: parsed.limit,
-      hasMore: result.hasMore,
-      totalEstimate: result.totalEstimate ?? result.items.length,
-      provider: result.provider,
-      cached: result.cached,
-      places: result.items,
-    });
+      200,
+      { "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=600" }
+    );
   } catch (err) {
     return handleApiError(err);
   }

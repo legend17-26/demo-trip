@@ -9,10 +9,14 @@ export async function GET(req: NextRequest) {
     const parsed = geoCountriesQuerySchema.parse(searchParams);
     const countries = searchCountries(parsed.search);
 
-    return jsonSuccess({
-      total: countries.length,
-      countries,
-    });
+    return jsonSuccess(
+      {
+        total: countries.length,
+        countries,
+      },
+      200,
+      { "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800" }
+    );
   } catch (err) {
     return handleApiError(err);
   }

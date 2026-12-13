@@ -49,8 +49,9 @@ function syncMapUrlParams(center) {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+    // Non-blocking navbar sync so the Leaflet map canvas initializes immediately
     if (window.TripUI) {
-        await window.TripUI.syncNavbarSession();
+        window.TripUI.syncNavbarSession().catch(() => {});
     }
 
     initMapAutocomplete();

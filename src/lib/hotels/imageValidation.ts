@@ -1,4 +1,5 @@
 import { NormalizedHotel } from "@/lib/hotels/types";
+import { isValidPhotographicAsset, normalizeHttpsImageUrl } from "@/lib/images/relevance";
 import { DestinationPhoto } from "@/lib/images/types";
 
 /**
@@ -114,8 +115,12 @@ export function verifyHotelImageAssociation(
   photo: DestinationPhoto,
   searchContext: { placeName?: string; countryName?: string; countryCode?: string } = {}
 ): HotelImageVerificationResult {
-  if (!photo || !photo.thumbnailUrl || !/^https?:\/\//i.test(photo.thumbnailUrl)) {
-    return { accepted: false, reason: "Invalid or missing image URL" };
+  const safeThumbUrl = normalizeHttpsImageUrl(photo?.thumbnailUrl);
+  if (!photo || !safeThumbUrl) {
+    return { accepted: false, reason: "Invalid, insecure, or broken image URL" };
+  }
+  if (!isValidPhotographicAsset({ title: photo.caption || "", url: safeThumbUrl, width: photo.width, height: photo.height })) {
+    return { accepted: false, reason: "Image is a disallowed map, logo, montage, or non-photographic asset" };
   }
 
   // Build candidate metadata text (exclude photo.title because providers overwrite photo.title with query.placeName!)

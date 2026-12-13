@@ -1,7 +1,9 @@
 import {
   calculateImageRelevanceScore,
+  classifyImageMatchQuality,
   hasStrongDestinationEvidence,
   isValidPhotographicAsset,
+  normalizeHttpsImageUrl,
 } from "@/lib/images/relevance";
 import {
   DestinationImageProvider,
@@ -72,7 +74,7 @@ export class PexelsProvider implements DestinationImageProvider {
     url.searchParams.set("orientation", "landscape");
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
+    const timer = setTimeout(() => controller.abort(), 3800);
 
     try {
       const res = await fetch(url.toString(), {
@@ -95,8 +97,8 @@ export class PexelsProvider implements DestinationImageProvider {
       const photos: DestinationPhoto[] = [];
 
       for (const p of json.photos || []) {
-        const thumb = p.src.large || p.src.medium || p.src.landscape;
-        const full = p.src.large2x || p.src.original || thumb;
+        const thumb = normalizeHttpsImageUrl(p.src.large || p.src.medium || p.src.landscape);
+        const full = normalizeHttpsImageUrl(p.src.large2x || p.src.original) || thumb;
 
         if (
           !thumb ||
@@ -111,20 +113,22 @@ export class PexelsProvider implements DestinationImageProvider {
           continue;
         }
 
-        // Validate destination evidence in the photo's alt description or tags
-        const altText = p.alt || "";
-        const hasEvidence = hasStrongDestinationEvidence(query, [altText]);
-        if (!hasEvidence && altText.length > 0) {
-          // If alt text does not match, skip
+        // Validate destination evidence in the photo's alt description
+        const altText = (p.alt || "").trim();
+        if (!altText || !hasStrongDestinationEvidence(query, [altText])) {
           continue;
         }
 
         const relevanceScore = calculateImageRelevanceScore(query, {
-          title: altText || query.placeName,
+          title: altText,
           source: "pexels",
           width: p.width,
           height: p.height,
         });
+        const pexelsQuality = classifyImageMatchQuality(
+          relevanceScore,
+          altText.toLowerCase().includes(query.placeName.toLowerCase())
+        );
 
         photos.push({
           id: `pexels:${p.id}`,
@@ -139,10 +143,10 @@ export class PexelsProvider implements DestinationImageProvider {
           sourceUrl: p.url,
           width: p.width,
           height: p.height,
-          matchQuality: "exact",
+          matchQuality: pexelsQuality,
           matchedEntity: query.placeName,
           relevanceScore,
-          isVerifiedPhoto: true,
+          isVerifiedPhoto: pexelsQuality === "exact",
         });
 
         if (photos.length >= limit) break;

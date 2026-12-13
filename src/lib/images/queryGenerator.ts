@@ -107,6 +107,11 @@ export function generateSmartImageQueries(query: DestinationImageQuery): SmartIm
     }
   };
 
+  if (cleanCountry && cleanCountry.toLowerCase() !== lowerName) {
+    addQuery(`${cleanName} ${cleanCountry}`);
+  } else if (lowerName === "goa" && !cleanRegion) {
+    addQuery("Goa India");
+  }
   addQuery(cleanName);
   aliases.forEach(addQuery);
   contextQueries.forEach(addQuery);

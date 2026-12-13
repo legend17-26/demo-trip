@@ -24,12 +24,12 @@ async function acquireHostSlot(host: string, minGapMs = 130): Promise<void> {
 
 export async function fetchImageApiJson<T>(
   url: string,
-  timeoutMs = 7000
+  timeoutMs = 3800
 ): Promise<{ data: T | null; rateLimited: boolean }> {
   const host = new URL(url).hostname;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    await acquireHostSlot(host, 130);
+    await acquireHostSlot(host, 120);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -45,7 +45,7 @@ export async function fetchImageApiJson<T>(
 
       if (res.status === 429) {
         if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 450));
+          await new Promise((r) => setTimeout(r, 400));
           continue;
         }
         return { data: null, rateLimited: true };
@@ -58,7 +58,7 @@ export async function fetchImageApiJson<T>(
       const text = await res.text();
       if (text.startsWith("You are making too many requests")) {
         if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 500));
+          await new Promise((r) => setTimeout(r, 400));
           continue;
         }
         return { data: null, rateLimited: true };
@@ -67,9 +67,8 @@ export async function fetchImageApiJson<T>(
       return { data: JSON.parse(text) as T, rateLimited: false };
     } catch {
       clearTimeout(timer);
-      if (attempt === 1) {
-        return { data: null, rateLimited: false };
-      }
+      // Do not double-wait on network timeouts; fail fast so other providers can serve
+      return { data: null, rateLimited: false };
     }
   }
 

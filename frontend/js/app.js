@@ -732,19 +732,28 @@ function initHeroBackgroundSlideshow() {
     let isTransitioning = false;
     const SLIDE_DURATION = 5500; // 5.5 seconds
 
-    // Preload all slide images to prevent network flash, with graceful fallback
-    slides.forEach((slide) => {
-        const bgDiv = slide.querySelector('.tp-hero-slide-bg');
-        if (!bgDiv) return;
-        const match = bgDiv.style.backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
-        if (match && match[1]) {
-            const img = new Image();
-            img.src = match[1];
-            img.onerror = () => {
-                bgDiv.style.backgroundImage = "url('images/hero-slides/fallback.jpg')";
-            };
+    function ensureSlideLoaded(slideEl) {
+        const bgDiv = slideEl?.querySelector('.tp-hero-slide-bg');
+        if (!bgDiv || bgDiv.dataset.bgLoaded === 'true') return;
+        const rawSrc =
+            bgDiv.dataset.bg ||
+            (bgDiv.style.backgroundImage.match(/url\(['"]?(.*?)['"]?\)/)?.[1] || '');
+        if (!rawSrc) return;
+        bgDiv.dataset.bgLoaded = 'true';
+        if (!bgDiv.style.backgroundImage) {
+            bgDiv.style.backgroundImage = `url('${rawSrc}')`;
         }
-    });
+        const img = new Image();
+        img.decoding = 'async';
+        img.onerror = () => {
+            bgDiv.style.backgroundImage = "url('images/hero-slides/fallback.jpg')";
+        };
+        img.src = rawSrc;
+    }
+
+    // Load active slide 0 immediately; defer slide 1 until after initial paint so hidden slides do not block navigation
+    ensureSlideLoaded(slides[0]);
+    setTimeout(() => ensureSlideLoaded(slides[1]), 1800);
 
     function showSlide(nextIndex, direction = 'forward') {
         if (isTransitioning || nextIndex === currentIndex) return;
@@ -752,6 +761,7 @@ function initHeroBackgroundSlideshow() {
 
         const currentSlide = slides[currentIndex];
         const nextSlide = slides[nextIndex];
+        ensureSlideLoaded(nextSlide);
 
         // Prepare next slide position before triggering css transition
         nextSlide.classList.remove('is-active', 'is-leaving-left', 'is-leaving-right');
@@ -793,16 +803,9 @@ function initHeroBackgroundSlideshow() {
             });
         }
 
-        // Preload upcoming slide
+        // Lazily load only the next upcoming slide
         const upcomingIndex = (nextIndex + 1) % slides.length;
-        const upcomingBg = slides[upcomingIndex]?.querySelector('.tp-hero-slide-bg');
-        if (upcomingBg) {
-            const match = upcomingBg.style.backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
-            if (match && match[1]) {
-                const preloader = new Image();
-                preloader.src = match[1];
-            }
-        }
+        ensureSlideLoaded(slides[upcomingIndex]);
 
         // Reset outgoing slide once animation finishes (1250ms transition)
         setTimeout(() => {

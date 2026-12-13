@@ -115,13 +115,19 @@ export async function resolveDestinationImages(
 
     let deduped = deduplicatePhotos(collected, limit);
 
-    // If more photos needed, query secondary providers sequentially (Openverse, Pexels)
-    if (deduped.length < limit) {
+    // If more photos needed, query secondary providers within a bounded 3.5s budget
+    if (deduped.length < limit && secondaryProviders.length > 0) {
+      const secondaryDeadline = Date.now() + 3500;
       for (const provider of secondaryProviders) {
         if (isProviderInCooldown(provider.name)) continue;
+        const remainingMs = secondaryDeadline - Date.now();
+        if (remainingMs <= 300) break;
 
         try {
-          const batch = await provider.fetchImages(query, limit - deduped.length);
+          const batch = await Promise.race([
+            provider.fetchImages(query, limit - deduped.length),
+            new Promise<DestinationPhoto[]>((resolve) => setTimeout(() => resolve([]), remainingMs)),
+          ]);
           providersUsed.push(provider.name);
           if (batch.length > 0) {
             collected.push(...batch);

@@ -140,6 +140,51 @@ export function getCountryByCode(countryCode: string): CountrySummary | null {
   );
 }
 
+/**
+ * Resolves the ISO 4217 currency code from an ISO 3166-1 country code (preferred)
+ * or country name/alias using the full 250-country directory.
+ */
+export function resolveCurrencyForCountry(input: {
+  countryCode?: string | null;
+  countryName?: string | null;
+}): { currency: string; countryCode: string; countryName: string } | null {
+  const code = (input.countryCode || "").trim().toUpperCase();
+  if (code) {
+    const byCode = getCountryByCode(code);
+    if (byCode && /^[A-Z]{3}$/.test(byCode.currency)) {
+      return {
+        currency: byCode.currency,
+        countryCode: byCode.isoCode,
+        countryName: byCode.name,
+      };
+    }
+  }
+
+  const rawName = (input.countryName || "").trim().toLowerCase();
+  if (!rawName) return null;
+
+  const all = getAllCountriesList();
+  const segments = rawName.split(",").map((s) => s.trim()).filter(Boolean).reverse();
+  for (const seg of segments) {
+    const hit = all.find(
+      (c) =>
+        c.name.toLowerCase() === seg ||
+        c.isoCode.toLowerCase() === seg ||
+        (c.alpha3 && c.alpha3.toLowerCase() === seg) ||
+        c.aliases.some((a) => a.toLowerCase() === seg)
+    );
+    if (hit && /^[A-Z]{3}$/.test(hit.currency)) {
+      return {
+        currency: hit.currency,
+        countryCode: hit.isoCode,
+        countryName: hit.name,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function getStatesForCountry(countryCode: string, search?: string): StateSummary[] {
   const country = getCountryByCode(countryCode);
   if (!country) return [];

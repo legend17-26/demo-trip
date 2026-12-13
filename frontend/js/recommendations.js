@@ -10,39 +10,48 @@ const MARKETPLACE_DEALS_DATABASE = {
     flights: [
         {
             id: 201,
-            title: "IndiGo Coastal Express (Economy)",
+            title: "Mumbai → Goa Coastal Corridor",
+            origin: "Mumbai (BOM)",
+            destination: "Goa (GOI)",
             location: "Mumbai (BOM) → Goa (GOI)",
             cityDest: "Goa, India",
-            price: "$85",
-            metric: "one-way",
-            rating: "1h 15m Direct Route",
-            badge: "Flash Fare",
+            countryCode: "IN",
+            price: "Est. $85",
+            metric: "one-way ref",
+            rating: "~1h 15m Direct Route",
+            badge: "Route Guide",
             img: "https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=800&q=80",
-            perk: "25kg Check-In Baggage Included"
+            perk: "Reference planning guide · Check airlines for live fares"
         },
         {
             id: 202,
-            title: "Emirates Boeing 777 Carrier",
+            title: "London → Dubai International Corridor",
+            origin: "London (LHR)",
+            destination: "Dubai (DXB)",
             location: "London (LHR) → Dubai (DXB)",
             cityDest: "Dubai, UAE",
-            price: "$540",
-            metric: "round-trip",
-            rating: "6h 45m Direct Route",
-            badge: "Member Rate",
+            countryCode: "AE",
+            price: "Est. $540",
+            metric: "round-trip ref",
+            rating: "~6h 45m Direct Route",
+            badge: "Route Guide",
             img: "https://images.unsplash.com/photo-1517479149777-5f3b1511d5ad?auto=format&fit=crop&w=800&q=80",
-            perk: "In-Flight Wi-Fi & Gourmet Dining"
+            perk: "Reference planning guide · Check airlines for live fares"
         },
         {
             id: 203,
-            title: "Air France Transatlantic Dreamliner",
+            title: "New York → Paris Transatlantic Corridor",
+            origin: "New York (JFK)",
+            destination: "Paris (CDG)",
             location: "New York (JFK) → Paris (CDG)",
             cityDest: "Paris, France",
-            price: "$680",
-            metric: "round-trip",
-            rating: "7h 20m Direct Route",
-            badge: "Flex Seat",
+            countryCode: "FR",
+            price: "Est. $680",
+            metric: "round-trip ref",
+            rating: "~7h 20m Direct Route",
+            badge: "Route Guide",
             img: "https://images.unsplash.com/photo-1483450388369-9ed95738483c?auto=format&fit=crop&w=800&q=80",
-            perk: "Complimentary Seat Selection"
+            perk: "Reference planning guide · Check airlines for live fares"
         }
     ],
     packages: [
@@ -51,36 +60,39 @@ const MARKETPLACE_DEALS_DATABASE = {
             title: "Golden Triangle Heritage Trail (5N/6D)",
             location: "Delhi · Agra · Jaipur, India",
             cityDest: "Agra, India",
-            price: "$790",
-            metric: "per person",
-            rating: "★ 4.9 Guided Tour",
-            badge: "Best Seller",
+            countryCode: "IN",
+            price: "Est. $790",
+            metric: "per person ref",
+            rating: "Guided Circuit Idea",
+            badge: "Sample Itinerary",
             img: "https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=800&q=80",
-            perk: "4★ Stays, Private Chauffeur & Guides"
+            perk: "Reference planning outline · Customize in Trip Planner"
         },
         {
             id: 302,
-            title: "Mediterranean Gaudí & Amalfi Cruise",
+            title: "Mediterranean Gaudí & Amalfi Route",
             location: "Barcelona · Rome",
             cityDest: "Barcelona, Spain",
-            price: "$1,490",
-            metric: "per person",
-            rating: "★ 4.8 Escorted",
-            badge: "Summer Special",
+            countryCode: "ES",
+            price: "Est. $1,490",
+            metric: "per person ref",
+            rating: "Multi-City Idea",
+            badge: "Sample Itinerary",
             img: "https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=800&q=80",
-            perk: "Priority Museum Entry & Rail Pass"
+            perk: "Reference planning outline · Customize in Trip Planner"
         },
         {
             id: 303,
             title: "Bali Tropical Villas & Ubud Retreat",
             location: "Ubud · Seminyak, Indonesia",
             cityDest: "Bali, Indonesia",
-            price: "$920",
-            metric: "per person",
-            rating: "★ 4.9 Curated",
-            badge: "Honeymoon Pick",
+            countryCode: "ID",
+            price: "Est. $920",
+            metric: "per person ref",
+            rating: "Island Circuit Idea",
+            badge: "Sample Itinerary",
             img: "https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=800&q=80",
-            perk: "Private Pool Villa & Airport Transfers"
+            perk: "Reference planning outline · Customize in Trip Planner"
         }
     ]
 };
@@ -107,6 +119,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const destParam = params.get('dest') || params.get('q') || params.get('city');
     const latParam = params.get('lat');
     const lngParam = params.get('lng');
+    const radiusParam = params.get('radiusKm');
+    const categoryParam = params.get('category');
+
+    const radiusSelect = document.getElementById('hotel-radius-select');
+    if (radiusSelect && radiusParam && Array.from(radiusSelect.options || []).some((o) => o.value === radiusParam)) {
+        radiusSelect.value = radiusParam;
+    }
+    const categorySelect = document.getElementById('hotel-category-select');
+    if (categorySelect && categoryParam && Array.from(categorySelect.options || []).some((o) => o.value === categoryParam)) {
+        categorySelect.value = categoryParam;
+    }
 
     const storedDest = window.TripUI?.getSelectedDestination?.();
 
@@ -328,8 +351,39 @@ function quickSearchHotels(queryText) {
 
 function triggerHotelRefetch() {
     if (currentHotelSearchParams) {
-        executeHotelDiscovery(currentHotelSearchParams);
+        const nextOpts = { ...currentHotelSearchParams };
+        // Reuse the resolved destination coordinates so radius/category changes filter strictly from the exact same center
+        if (
+            (nextOpts.lat === undefined || nextOpts.lng === undefined) &&
+            currentSearchCenter &&
+            window.TripUI?.isValidCoordinate(currentSearchCenter.latitude, currentSearchCenter.longitude)
+        ) {
+            nextOpts.lat = currentSearchCenter.latitude;
+            nextOpts.lng = currentSearchCenter.longitude;
+            if (!nextOpts.countryCode && currentSearchCenter.countryCode) {
+                nextOpts.countryCode = currentSearchCenter.countryCode;
+            }
+        }
+        executeHotelDiscovery(nextOpts);
     }
+}
+
+function calculateExactHotelDistanceKm(lat1, lng1, lat2, lng2) {
+    if (!window.TripUI?.isValidCoordinate(lat1, lng1) || !window.TripUI?.isValidCoordinate(lat2, lng2)) {
+        return null;
+    }
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(Number(lat2) - Number(lat1));
+    const dLng = toRad(Number(lng2) - Number(lng1));
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(Number(lat1))) *
+            Math.cos(toRad(Number(lat2))) *
+            Math.sin(dLng / 2) *
+            Math.sin(dLng / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
 }
 
 async function useCurrentLocationForHotels() {
@@ -468,18 +522,35 @@ async function executeHotelDiscovery(searchOpts) {
 
         const data = payload.data;
         const rawHotels = Array.isArray(data?.hotels) ? data.hotels : [];
-        const hotels = rawHotels.filter(
-            (h) =>
-                h &&
-                typeof h.name === 'string' &&
-                h.name.trim().length > 0 &&
-                window.TripUI?.isValidCoordinate(h.latitude, h.longitude)
-        );
+        const selectedRadiusNum = Number(radiusKm);
+        const refCenter =
+            data?.center && window.TripUI?.isValidCoordinate(data.center.latitude, data.center.longitude)
+                ? data.center
+                : window.TripUI?.isValidCoordinate(searchOpts.lat, searchOpts.lng)
+                  ? { latitude: Number(searchOpts.lat), longitude: Number(searchOpts.lng) }
+                  : null;
+
+        const hotels = rawHotels
+            .filter((h) => {
+                if (!h || typeof h.name !== 'string' || h.name.trim().length === 0) return false;
+                if (!window.TripUI?.isValidCoordinate(h.latitude, h.longitude)) return false;
+                if (refCenter && Number.isFinite(selectedRadiusNum) && selectedRadiusNum > 0) {
+                    const exactDist = calculateExactHotelDistanceKm(
+                        refCenter.latitude,
+                        refCenter.longitude,
+                        h.latitude,
+                        h.longitude
+                    );
+                    if (exactDist === null || exactDist > selectedRadiusNum) return false;
+                    h.distanceKm = Math.round(exactDist * 10) / 10;
+                }
+                return true;
+            });
         currentDiscoveredHotels = hotels;
         currentSearchCenter = data?.center || null;
         selectedHotelId = null;
 
-        // Preserve destination query in URL for clean page refresh
+        // Preserve destination query, radius, and category in URL for clean page refresh
         try {
             const url = new URL(window.location.href);
             if (searchOpts.q) url.searchParams.set('dest', String(searchOpts.q).trim());
@@ -487,6 +558,8 @@ async function executeHotelDiscovery(searchOpts) {
                 url.searchParams.set('lat', Number(data.center.latitude).toFixed(5));
                 url.searchParams.set('lng', Number(data.center.longitude).toFixed(5));
             }
+            url.searchParams.set('radiusKm', String(radiusKm));
+            url.searchParams.set('category', String(category));
             window.history.replaceState({}, '', url.toString());
         } catch {
             // Ignore history restrictions
@@ -656,19 +729,35 @@ function renderHotelCards(viewport, hotels, centerName, searchCenter = null) {
     viewport.innerHTML = '';
 
     if (!hotels || hotels.length === 0) {
+        const currentRad = Number(document.getElementById('hotel-radius-select')?.value || 5);
         const box = document.createElement('div');
         box.className = 'hotel-state-box';
 
         const h3 = document.createElement('h3');
         h3.style.cssText = 'color:var(--tp-navy); margin-bottom:0.45rem; font-size:1.08rem;';
-        h3.textContent = `No mapped accommodations found near ${centerName}`;
+        h3.textContent = `No mapped accommodations found within ${currentRad} km of ${centerName}`;
 
         const p = document.createElement('p');
         p.style.cssText = 'color:var(--text-light); max-width:520px; margin:0 auto 1rem; font-size:0.9rem;';
-        p.textContent = 'Try expanding the search radius, switching to "All Accommodations", or searching a nearby major city.';
+        p.textContent = `TripPlanner strictly filters results to within ${currentRad} km. You can manually expand the radius, switch to "All Accommodations", or search another area.`;
 
         box.appendChild(h3);
         box.appendChild(p);
+
+        const nextRadius = currentRad < 5 ? 5 : currentRad < 10 ? 10 : currentRad < 15 ? 15 : null;
+        if (nextRadius) {
+            const expandBtn = document.createElement('button');
+            expandBtn.type = 'button';
+            expandBtn.className = 'tp-btn-sm tp-btn-primary';
+            expandBtn.textContent = `Search within ${nextRadius} km`;
+            expandBtn.addEventListener('click', () => {
+                const radSel = document.getElementById('hotel-radius-select');
+                if (radSel) radSel.value = String(nextRadius);
+                triggerHotelRefetch();
+            });
+            box.appendChild(expandBtn);
+        }
+
         viewport.appendChild(box);
         return;
     }
@@ -682,14 +771,21 @@ function renderHotelCards(viewport, hotels, centerName, searchCenter = null) {
         const media = document.createElement('div');
         media.className = 'deal-media-wrap';
 
-        if (hotel.imageUrl && isSafeExternalHttpUrl(hotel.imageUrl)) {
+        if (hotel.imageUrl && isSafeExternalHttpUrl(hotel.imageUrl) && /^https:\/\//i.test(hotel.imageUrl)) {
+            media.classList.add('is-loading');
             const img = document.createElement('img');
             img.alt = hotel.name;
             img.className = 'deal-img-frame';
+            img.width = 640;
+            img.height = 390;
             img.loading = 'lazy';
             img.decoding = 'async';
             img.referrerPolicy = 'no-referrer';
+            img.onload = () => {
+                media.classList.remove('is-loading');
+            };
             img.onerror = () => {
+                media.classList.remove('is-loading');
                 media.innerHTML = '';
                 media.appendChild(createHotelPlaceholderNode(hotel.categoryLabel || 'Accommodation'));
                 const catPillFallback = document.createElement('span');
@@ -1202,20 +1298,35 @@ function compileMarketplaceGridDisplay(typeKey) {
     });
 }
 
+function buildPlannerDealUrl(dealItem) {
+    if (!dealItem) return 'planner.html';
+    const params = new URLSearchParams();
+    if (dealItem.cityDest) params.set('dest', dealItem.cityDest);
+    if (dealItem.countryCode) params.set('countryCode', dealItem.countryCode);
+    if (dealItem.origin) params.set('origin', dealItem.origin);
+    const qs = params.toString();
+    return qs ? `planner.html?${qs}` : 'planner.html';
+}
+
 function triggerMockBookingFulfillment(assetId, assetName, dealItem = null) {
     if (window.TripUI && typeof window.TripUI.openModal === 'function') {
         const dest = dealItem?.cityDest || '';
+        const targetUrl = buildPlannerDealUrl(dealItem);
         window.TripUI.openModal({
             title: 'Plan With Reference Estimate',
-            bodyText: `Use "${assetName}" (${dealItem ? `${dealItem.price} / ${dealItem.metric}` : `Ref #${assetId}`}) as a planning estimate in TripPlanner.`,
+            bodyText: `Use "${assetName}" (${dealItem ? `${dealItem.price} / ${dealItem.metric}` : `Ref #${assetId}`}) as an illustrative planning estimate in TripPlanner.`,
             bodyLines: [
-                dealItem ? `Location / Route: ${dealItem.location}` : `Reference Code: #${assetId}`,
-                dealItem ? `Included Highlight: ${dealItem.perk}` : 'Note: Reference planning estimate (external booking is not processed here).'
+                dealItem?.origin && dealItem?.destination
+                    ? `Departure: ${dealItem.origin} → Destination: ${dealItem.destination}`
+                    : dealItem
+                        ? `Location / Route: ${dealItem.location}`
+                        : `Reference Code: #${assetId}`,
+                'Note: TripPlanner does not process live flight bookings or confirm real-time airline fares.'
             ],
             primaryText: dest ? 'Continue to Planner →' : 'Open Planner →',
             cancelText: 'Keep Browsing',
             onPrimary: () => {
-                window.location.href = dest ? `planner.html?dest=${encodeURIComponent(dest)}` : 'planner.html';
+                window.location.href = targetUrl;
             }
         });
     }

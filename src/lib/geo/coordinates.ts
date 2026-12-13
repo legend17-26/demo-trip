@@ -21,8 +21,39 @@ export function isValidLongitude(lng: unknown): lng is number {
 
 export function isValidCoordinate(lat: unknown, lng: unknown): boolean {
   if (!isValidLatitude(lat) || !isValidLongitude(lng)) return false;
-  // Guard against accidental uninitialized (0, 0) null-island values when both are exact 0
   return true;
+}
+
+export function isValidNonZeroCoordinate(lat: unknown, lng: unknown): boolean {
+  if (!isValidLatitude(lat) || !isValidLongitude(lng)) return false;
+  return !(lat === 0 && lng === 0);
+}
+
+/**
+ * Exact unrounded great-circle Haversine distance in kilometres.
+ * Returns null when either coordinate pair is invalid or (0, 0).
+ */
+export function calculateExactDistanceKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number | null {
+  if (!isValidNonZeroCoordinate(lat1, lng1) || !isValidNonZeroCoordinate(lat2, lng2)) {
+    return null;
+  }
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
 }
 
 export function parseValidatedCoordinate(latRaw: unknown, lngRaw: unknown): LatLng | null {

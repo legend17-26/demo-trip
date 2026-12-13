@@ -15,17 +15,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function loadUserProfileData() {
     try {
-        const authRes = await fetch('/api/auth/me', {
-            method: 'GET',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include'
-        });
-
-        if (!authRes.ok) {
-            window.location.href = 'login.html?redirect=profile.html';
-            return;
-        }
-
+        // Fetch profile & trips directly in parallel; /api/profile already verifies the active session and returns 401 if unauthenticated
         const [profilePayload, tripsPayload] = await Promise.all([
             window.TripUI.apiFetch('/api/profile'),
             window.TripUI.apiFetch('/api/trips?sortBy=createdAt&order=desc')

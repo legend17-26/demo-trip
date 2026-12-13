@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Travel Budget &amp; Expense Dashboard — TripPlanner</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
     <link rel="stylesheet" href="css/style.css">
     <style>
         .budget-page-wrapper {
@@ -87,11 +90,17 @@
             font-weight: 700;
             font-size: 0.78rem;
             pointer-events: none;
+            transition: color 0.25s ease, transform 0.2s ease;
+        }
+
+        .currency-symbol.is-updated {
+            color: var(--accent);
+            transform: scale(1.06);
         }
 
         .currency-field input, .currency-field select {
             width: 100%;
-            padding: 0.55rem 0.65rem 0.55rem 2.45rem;
+            padding: 0.55rem 0.65rem 0.55rem 3.5rem;
             border: 1px solid var(--border-strong);
             border-radius: 9px;
             font-family: inherit;
@@ -373,16 +382,23 @@
                     <option value="">Loading trips...</option>
                 </select>
                 <label for="budget-currency-select" style="font-weight:600; font-size:0.86rem; color:var(--text-body);">Currency</label>
-                <select id="budget-currency-select" class="expense-input" onchange="handleBudgetCurrencyChange(this.value)">
-                    <option value="USD">USD</option>
-                    <option value="EUR">EUR</option>
-                    <option value="GBP">GBP</option>
-                    <option value="INR">INR</option>
-                    <option value="JPY">JPY</option>
-                    <option value="CHF">CHF</option>
-                    <option value="AUD">AUD</option>
-                    <option value="CAD">CAD</option>
-                    <option value="AED">AED</option>
+                <select id="budget-currency-select" class="expense-input" aria-label="Trip currency" onchange="handleBudgetCurrencyChange(this.value)">
+                    <option value="USD">$ USD — US Dollar</option>
+                    <option value="INR">₹ INR — Indian Rupee</option>
+                    <option value="EUR">€ EUR — Euro</option>
+                    <option value="GBP">£ GBP — British Pound</option>
+                    <option value="JPY">¥ JPY — Japanese Yen</option>
+                    <option value="AED">AED — UAE Dirham</option>
+                    <option value="SGD">S$ SGD — Singapore Dollar</option>
+                    <option value="CAD">C$ CAD — Canadian Dollar</option>
+                    <option value="AUD">A$ AUD — Australian Dollar</option>
+                    <option value="CHF">CHF — Swiss Franc</option>
+                    <option value="THB">฿ THB — Thai Baht</option>
+                    <option value="IDR">Rp IDR — Indonesian Rupiah</option>
+                    <option value="MYR">RM MYR — Malaysian Ringgit</option>
+                    <option value="KRW">₩ KRW — South Korean Won</option>
+                    <option value="NZD">NZ$ NZD — New Zealand Dollar</option>
+                    <option value="ZAR">R ZAR — South African Rand</option>
                 </select>
             </div>
             <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">

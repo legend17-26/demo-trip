@@ -148,7 +148,7 @@ export class GeoapifyGeoProvider implements GeoProvider {
 
     let res: Response;
     try {
-      res = await fetchWithTimeout(url.toString(), 6500);
+      res = await fetchWithTimeout(url.toString(), 4000);
     } catch (err) {
       throw new Error(`Geoapify autocomplete network error or timeout: ${(err as Error).message}`);
     }
@@ -249,7 +249,7 @@ export class GeoapifyGeoProvider implements GeoProvider {
           longitude: p.lon,
           category: kind,
           placeType,
-          subcategory: p.category || p.result_type || null,
+          subcategory: p.result_type || p.category || null,
           importance,
           description: p.formatted || null,
           imageUrl: null,
@@ -281,7 +281,7 @@ export class GeoapifyGeoProvider implements GeoProvider {
 
     let res: Response;
     try {
-      res = await fetchWithTimeout(url.toString(), 6500);
+      res = await fetchWithTimeout(url.toString(), 4000);
     } catch (err) {
       throw new Error(`Geoapify reverse geocoding network error or timeout: ${(err as Error).message}`);
     }
@@ -386,7 +386,7 @@ export class GeoapifyGeoProvider implements GeoProvider {
 
     let res: Response;
     try {
-      res = await fetchWithTimeout(url.toString(), 6500);
+      res = await fetchWithTimeout(url.toString(), 4000);
     } catch (err) {
       throw new Error(`Geoapify places network error or timeout: ${(err as Error).message}`);
     }

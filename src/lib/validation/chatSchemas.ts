@@ -33,6 +33,8 @@ export const chatRequestSchema = z.object({
     )
     .optional()
     .default([]),
+  conversationId: z.string().uuid().optional().nullable(),
+  destinationContext: z.string().trim().max(140).optional().nullable(),
 });
 
 export type ChatHistoryItem = z.infer<typeof chatHistoryItemSchema>;

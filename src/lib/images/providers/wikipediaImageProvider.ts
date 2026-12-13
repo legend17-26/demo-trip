@@ -2,9 +2,12 @@ import { fetchImageApiJson } from "@/lib/images/httpClient";
 import { generateSmartImageQueries } from "@/lib/images/queryGenerator";
 import {
   calculateImageRelevanceScore,
+  classifyImageMatchQuality,
   computeDistanceMeters,
+  DISALLOWED_TRAVEL_SUBJECT_REGEX,
   hasStrongDestinationEvidence,
   isValidPhotographicAsset,
+  normalizeHttpsImageUrl,
   stripHtmlTags,
 } from "@/lib/images/relevance";
 import {
@@ -87,39 +90,54 @@ export class WikipediaImageProvider implements DestinationImageProvider {
       (a, b) => (a.index ?? 99) - (b.index ?? 99)
     );
 
-    return (
-      pages.find((page) => {
-        if (!hasStrongDestinationEvidence(query, [page.title])) return false;
+    const placeLower = query.placeName.trim().toLowerCase();
+    const candidates = pages.filter((page) => {
+      if (DISALLOWED_TRAVEL_SUBJECT_REGEX.test(`${page.title} ${page.extract || ""}`)) {
+        return false;
+      }
+      if (!hasStrongDestinationEvidence(query, [page.title])) return false;
 
-        const artCoord = page.coordinates?.[0];
-        if (
-          artCoord &&
-          typeof query.latitude === "number" &&
-          typeof query.longitude === "number" &&
-          Number.isFinite(query.latitude) &&
-          Number.isFinite(query.longitude)
-        ) {
-          const dist = computeDistanceMeters(
-            query.latitude,
-            query.longitude,
-            artCoord.lat,
-            artCoord.lon
-          );
-          if (dist > 80_000) return false;
-        }
+      const artCoord = page.coordinates?.[0];
+      if (
+        artCoord &&
+        typeof query.latitude === "number" &&
+        typeof query.longitude === "number" &&
+        Number.isFinite(query.latitude) &&
+        Number.isFinite(query.longitude)
+      ) {
+        const dist = computeDistanceMeters(
+          query.latitude,
+          query.longitude,
+          artCoord.lat,
+          artCoord.lon
+        );
+        if (dist > 80_000) return false;
+      }
 
-        if (query.country && !artCoord) {
-          const txt = `${page.title} ${page.extract || ""}`.toLowerCase();
-          const hasCountry = txt.includes(query.country.toLowerCase());
-          const hasRegion =
-            Boolean(query.region) && txt.includes(query.region!.toLowerCase());
-          const hasCity = Boolean(query.city) && txt.includes(query.city!.toLowerCase());
-          if (!hasCountry && !hasRegion && !hasCity) return false;
-        }
+      if (query.country && !artCoord) {
+        const txt = `${page.title} ${page.extract || ""}`.toLowerCase();
+        const hasCountry = txt.includes(query.country.toLowerCase());
+        const hasRegion =
+          Boolean(query.region) && txt.includes(query.region!.toLowerCase());
+        const hasCity = Boolean(query.city) && txt.includes(query.city!.toLowerCase());
+        if (!hasCountry && !hasRegion && !hasCity) return false;
+      }
 
-        return true;
-      }) || null
+      return true;
+    });
+
+    if (candidates.length === 0) return null;
+
+    // Prefer exact article title with a valid thumbnail (so e.g. "Bengaluru" beats "Bengaluru FC")
+    const exactWithThumb = candidates.find(
+      (p) => p.title.trim().toLowerCase() === placeLower && Boolean(p.thumbnail?.source)
     );
+    if (exactWithThumb) return exactWithThumb;
+
+    const anyWithThumb = candidates.find((p) => Boolean(p.thumbnail?.source));
+    if (anyWithThumb) return anyWithThumb;
+
+    return candidates[0] || null;
   }
 
   async fetchImages(
@@ -144,11 +162,14 @@ export class WikipediaImageProvider implements DestinationImageProvider {
 
     const photos: DestinationPhoto[] = [];
 
+    const leadThumb = normalizeHttpsImageUrl(matchedPage.thumbnail?.source);
+    const leadOriginal = normalizeHttpsImageUrl(matchedPage.original?.source) || leadThumb;
     if (
-      matchedPage.thumbnail?.source &&
+      leadThumb &&
+      leadOriginal &&
       isValidPhotographicAsset({
         title: matchedPage.title,
-        url: matchedPage.thumbnail.source,
+        url: leadThumb,
         width: matchedPage.thumbnail.width,
         height: matchedPage.thumbnail.height,
       })
@@ -168,10 +189,13 @@ export class WikipediaImageProvider implements DestinationImageProvider {
         coordDistanceMeters: distMeters,
       });
 
+      const directNameInTitle = matchedPage.title.toLowerCase().includes(query.placeName.toLowerCase());
+      const leadQuality = classifyImageMatchQuality(relevanceScore, directNameInTitle);
+
       photos.push({
         id: `wiki-lead:${matchedPage.pageid}`,
-        url: matchedPage.original?.source || matchedPage.thumbnail.source,
-        thumbnailUrl: matchedPage.thumbnail.source,
+        url: leadOriginal,
+        thumbnailUrl: leadThumb,
         title: matchedPage.title,
         caption: matchedPage.extract || matchedPage.title,
         source: "wikipedia",
@@ -181,10 +205,10 @@ export class WikipediaImageProvider implements DestinationImageProvider {
         sourceUrl: `https://en.wikipedia.org/?curid=${matchedPage.pageid}`,
         width: matchedPage.thumbnail.width,
         height: matchedPage.thumbnail.height,
-        matchQuality: "exact",
+        matchQuality: leadQuality,
         matchedEntity: matchedPage.title,
         relevanceScore,
-        isVerifiedPhoto: true,
+        isVerifiedPhoto: leadQuality === "exact",
       });
     }
 
@@ -208,14 +232,14 @@ export class WikipediaImageProvider implements DestinationImageProvider {
         for (const ip of imgPages) {
           const info = ip.imageinfo?.[0];
           if (!info) continue;
-          const thumb = info.thumburl || info.url;
-          const full = info.url || info.thumburl;
+          const thumb = normalizeHttpsImageUrl(info.thumburl) || normalizeHttpsImageUrl(info.url);
+          const full = normalizeHttpsImageUrl(info.url) || thumb;
           if (
             !thumb ||
             !full ||
             !isValidPhotographicAsset({
               title: ip.title,
-              url: full,
+              url: thumb,
               mime: info.mime,
               width: info.width,
               height: info.height,
@@ -234,6 +258,18 @@ export class WikipediaImageProvider implements DestinationImageProvider {
             stripHtmlTags(info.extmetadata?.ImageDescription?.value) ||
             ip.title.replace(/^File:/i, "").replace(/\.[^.]+$/, "");
 
+          const galScore = calculateImageRelevanceScore(query, {
+            title: ip.title.replace(/^File:/i, ""),
+            description: desc,
+            source: "wikipedia",
+            width: info.width,
+            height: info.height,
+          });
+          const galQuality = classifyImageMatchQuality(
+            galScore,
+            ip.title.toLowerCase().includes(query.placeName.toLowerCase())
+          );
+
           photos.push({
             id: `wiki-img:${matchedPage.pageid}:${ip.title}`,
             url: full,
@@ -249,10 +285,10 @@ export class WikipediaImageProvider implements DestinationImageProvider {
               `https://en.wikipedia.org/?curid=${matchedPage.pageid}`,
             width: info.width,
             height: info.height,
-            matchQuality: "exact",
+            matchQuality: galQuality,
             matchedEntity: matchedPage.title,
-            relevanceScore: 75,
-            isVerifiedPhoto: true,
+            relevanceScore: galScore,
+            isVerifiedPhoto: galQuality === "exact",
           });
           if (photos.length >= limit) break;
         }

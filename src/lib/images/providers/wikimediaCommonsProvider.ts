@@ -2,8 +2,10 @@ import { fetchImageApiJson } from "@/lib/images/httpClient";
 import { generateSmartImageQueries } from "@/lib/images/queryGenerator";
 import {
   calculateImageRelevanceScore,
+  classifyImageMatchQuality,
   hasStrongDestinationEvidence,
   isValidPhotographicAsset,
+  normalizeHttpsImageUrl,
   stripHtmlTags,
 } from "@/lib/images/relevance";
 import {
@@ -63,14 +65,19 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
     for (const page of pages) {
       const info = page.imageinfo?.[0];
       if (!info) continue;
-      const thumb = info.thumburl || info.url;
-      const full = info.url || info.thumburl;
+      const thumb = normalizeHttpsImageUrl(info.thumburl) || normalizeHttpsImageUrl(info.url);
+      const full = normalizeHttpsImageUrl(info.url) || thumb;
+      const rawDesc = stripHtmlTags(info.extmetadata?.ImageDescription?.value);
+      const rawCats = stripHtmlTags(info.extmetadata?.Categories?.value);
+      const cleanFileTitle = page.title.replace(/^File:/i, "").replace(/\.[^.]+$/, "");
+
       if (
         !thumb ||
         !full ||
         !isValidPhotographicAsset({
-          title: page.title,
-          url: full,
+          title: cleanFileTitle.replace(/_/g, " "),
+          description: rawDesc,
+          url: thumb,
           mime: info.mime,
           width: info.width,
           height: info.height,
@@ -78,10 +85,6 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
       ) {
         continue;
       }
-
-      const rawDesc = stripHtmlTags(info.extmetadata?.ImageDescription?.value);
-      const rawCats = stripHtmlTags(info.extmetadata?.Categories?.value);
-      const cleanFileTitle = page.title.replace(/^File:/i, "").replace(/\.[^.]+$/, "");
 
       // Check for strong destination evidence in file title, description, or categories
       const hasEvidence = hasStrongDestinationEvidence(query, [
@@ -120,6 +123,9 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
         height: info.height,
       });
 
+      const directNameInFile = cleanFileTitle.toLowerCase().includes(query.placeName.toLowerCase());
+      const matchQuality = classifyImageMatchQuality(relevanceScore, directNameInFile);
+
       photos.push({
         id: `commons:${page.pageid}`,
         url: full,
@@ -133,10 +139,10 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
         sourceUrl: info.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title)}`,
         width: info.width,
         height: info.height,
-        matchQuality: "exact",
+        matchQuality,
         matchedEntity: query.placeName,
         relevanceScore,
-        isVerifiedPhoto: true,
+        isVerifiedPhoto: matchQuality === "exact",
       });
 
       if (photos.length >= limit) break;
@@ -164,12 +170,13 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
 
     const gsrLimit = String(Math.min(24, Math.max(8, limit * 3)));
 
-    // Tier 1: Search exact primary name
+    // Tier 1: Prefer contextual query when country/city is present so ambiguous names (e.g. Goa, Mysuru) hit immediately
+    const tier1Query = queryPlan.allTiers[0] || queryPlan.primary;
     try {
       const primaryBatch = await this.runCommonsGenerator(
         {
           generator: "search",
-          gsrsearch: queryPlan.primary,
+          gsrsearch: tier1Query,
           gsrnamespace: "6",
           gsrlimit: gsrLimit,
         },
@@ -182,14 +189,17 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
       // Continue to next query tier
     }
 
-    // Tier 2: Search top alias / spelling variant (e.g. "Muthyalamaduvu") if more photos needed
-    if (photos.length < limit && queryPlan.aliases.length > 0) {
-      const topAlias = queryPlan.aliases[0];
+    // Tier 2: Only try one fallback text tier (alias or context) when Tier 1 returned < limit
+    const tier2Query =
+      queryPlan.aliases[0] ||
+      queryPlan.allTiers.find((t) => t.toLowerCase() !== tier1Query.toLowerCase()) ||
+      null;
+    if (photos.length < limit && tier2Query) {
       try {
-        const aliasBatch = await this.runCommonsGenerator(
+        const secondaryBatch = await this.runCommonsGenerator(
           {
             generator: "search",
-            gsrsearch: topAlias,
+            gsrsearch: tier2Query,
             gsrnamespace: "6",
             gsrlimit: gsrLimit,
           },
@@ -197,36 +207,15 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
           limit - photos.length,
           false
         );
-        addUnique(aliasBatch);
+        addUnique(secondaryBatch);
       } catch {
         // Ignore and continue
       }
     }
 
-    // Tier 3: Contextual search (Place + City) if still needed
-    if (photos.length < limit && queryPlan.contextQueries.length > 0) {
-      const topCtx = queryPlan.contextQueries[0];
-      try {
-        const ctxBatch = await this.runCommonsGenerator(
-          {
-            generator: "search",
-            gsrsearch: topCtx,
-            gsrnamespace: "6",
-            gsrlimit: gsrLimit,
-          },
-          query,
-          limit - photos.length,
-          false
-        );
-        addUnique(ctxBatch);
-      } catch {
-        // Ignore and continue
-      }
-    }
-
-    // Tier 4: Coordinate-scoped Commons geosearch within 2.5km, requiring place evidence
+    // Tier 3: Coordinate-scoped Commons geosearch within 2.5km ONLY if text search returned 0 photos
     if (
-      photos.length < limit &&
+      photos.length === 0 &&
       typeof query.latitude === "number" &&
       typeof query.longitude === "number" &&
       Number.isFinite(query.latitude) &&
@@ -242,7 +231,7 @@ export class WikimediaCommonsProvider implements DestinationImageProvider {
             ggsnamespace: "6",
           },
           query,
-          limit - photos.length,
+          limit,
           true
         );
         addUnique(geoPhotos);

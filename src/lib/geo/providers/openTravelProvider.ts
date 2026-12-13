@@ -16,6 +16,7 @@ import {
   isValidCoordinate,
 } from "@/lib/geo/coordinates";
 import {
+  isExplicitPoiOrAddressQuery,
   isValidAutocompleteCoordinate,
   normalizePlaceType,
   parseAutocompleteQuery,
@@ -318,10 +319,14 @@ function buildPhotonPlace(feature: PhotonFeature): NormalizedPlace | null {
   };
 }
 
+const DISALLOWED_WIKIDATA_IMAGE_REGEX =
+  /(montage|collage|locator|location[_ -]?map|route[_ -]?map|coat[_ -]of[_ -]arms|logo|icon|flag|emblem)|\.(svg|pdf|tif|tiff|ogg|webm|mp4)(?:$|\?)/i;
+
 function toWikimediaThumbUrl(specialFileUrl?: string): string | null {
   if (!specialFileUrl) return null;
   const trimmed = specialFileUrl.trim();
   if (!trimmed.startsWith("http")) return null;
+  if (DISALLOWED_WIKIDATA_IMAGE_REGEX.test(trimmed)) return null;
   const httpsUrl = trimmed.replace(/^http:\/\//i, "https://");
   if (httpsUrl.includes("Special:FilePath")) {
     return `${httpsUrl}${httpsUrl.includes("?") ? "&" : "?"}width=900`;
@@ -359,7 +364,7 @@ export class OpenTravelGeoProvider implements GeoProvider {
         omUrl.searchParams.set("countryCode", countryFilter.toUpperCase());
       }
 
-      const res = await fetchWithTimeout(omUrl.toString(), 5000);
+      const res = await fetchWithTimeout(omUrl.toString(), 2800);
       if (!res.ok) return [];
       const omJson = (await res.json()) as {
         results?: Array<{
@@ -426,12 +431,26 @@ export class OpenTravelGeoProvider implements GeoProvider {
       return places;
     };
 
+    const wantsPoiOrAddress = isExplicitPoiOrAddressQuery(parsed.rawQuery);
+
     const requests: Array<Promise<NormalizedPlace[]>> = [
-      fetchWithTimeout(photonUrl.toString(), 4500).then(async (res) => {
+      fetchWithTimeout(photonUrl.toString(), 2800).then(async (res) => {
         if (!res.ok) return [];
         const json = (await res.json()) as { features?: PhotonFeature[] };
         const places: NormalizedPlace[] = [];
         for (const f of json.features || []) {
+          const props = f.properties || {};
+          const osmKey = (props.osm_key || "").toLowerCase();
+          const fType = (props.type || "").toLowerCase();
+          // Exclude cafes, hospitals, bike rentals, events venues, roads, houses from destination-level autocomplete
+          if (
+            !wantsPoiOrAddress &&
+            (fType === "house" ||
+              fType === "street" ||
+              ["amenity", "shop", "highway", "office", "craft", "healthcare", "building", "railway", "aeroway"].includes(osmKey))
+          ) {
+            continue;
+          }
           const p = buildPhotonPlace(f);
           if (p && isValidAutocompleteCoordinate(p.latitude, p.longitude)) {
             if (!p.country && p.countryCode) {
@@ -459,6 +478,87 @@ export class OpenTravelGeoProvider implements GeoProvider {
     for (const s of settled) {
       if (s.status === "fulfilled" && Array.isArray(s.value)) {
         collected.push(...s.value);
+      }
+    }
+
+    // Fast OSM Nominatim settlement fallback if both Photon and Open-Meteo missed an exact city match
+    const hasExactExternalDestination = collected.some(
+      (p) =>
+        (p.placeType === "city" || p.placeType === "state" || p.placeType === "country" || p.category === "city") &&
+        p.name.trim().toLowerCase() === parsed.placeQuery.trim().toLowerCase()
+    );
+    if (!hasExactExternalDestination && !wantsPoiOrAddress) {
+      try {
+        const nomUrl = new URL("https://nominatim.openstreetmap.org/search");
+        nomUrl.searchParams.set("q", parsed.rawQuery);
+        nomUrl.searchParams.set("format", "jsonv2");
+        nomUrl.searchParams.set("addressdetails", "1");
+        nomUrl.searchParams.set("featuretype", "settlement");
+        nomUrl.searchParams.set("limit", "6");
+        if (parsed.explicitCountryCode) {
+          nomUrl.searchParams.set("countrycodes", parsed.explicitCountryCode.toLowerCase());
+        }
+        const nomRes = await fetchWithTimeout(nomUrl.toString(), 2200);
+        if (nomRes.ok) {
+          const nomRows = (await nomRes.json()) as Array<{
+            osm_type?: string;
+            osm_id?: number;
+            lat?: string;
+            lon?: string;
+            name?: string;
+            display_name?: string;
+            addresstype?: string;
+            type?: string;
+            importance?: number;
+            address?: {
+              city?: string;
+              town?: string;
+              village?: string;
+              state?: string;
+              county?: string;
+              country?: string;
+              country_code?: string;
+            };
+          }>;
+          for (const row of nomRows || []) {
+            const lat = Number(row.lat);
+            const lng = Number(row.lon);
+            if (!isValidAutocompleteCoordinate(lat, lng)) continue;
+            const addr = row.address || {};
+            const cc = (addr.country_code || "").toUpperCase();
+            const countryName = addr.country || getCountryByCode(cc)?.name || "";
+            const name = (row.name || addr.city || addr.town || addr.state || "").trim();
+            if (!name || !countryName) continue;
+            const addrType = (row.addresstype || row.type || "").toLowerCase();
+            const isState = addrType === "state" || addrType === "province";
+            const isCountry = addrType === "country";
+            const regionVal = isCountry ? null : addr.state || addr.county || null;
+            const parts = Array.from(new Set([name, regionVal, countryName].filter(Boolean)));
+            const norm: NormalizedPlace = {
+              placeId: `nominatim:${row.osm_type || "N"}:${row.osm_id || `${lat.toFixed(4)}_${lng.toFixed(4)}`}`,
+              provider: "opentravel",
+              name,
+              displayName: parts.join(", "),
+              country: countryName,
+              countryCode: cc,
+              region: regionVal,
+              city: isCountry || isState ? null : name,
+              formattedAddress: parts.join(", "),
+              latitude: lat,
+              longitude: lng,
+              category: isCountry ? "country" : isState ? "region" : "city",
+              placeType: isCountry ? "country" : isState ? "state" : "city",
+              subcategory: addrType || "city",
+              importance: typeof row.importance === "number" ? row.importance : 0.55,
+              description: parts.join(", "),
+              imageUrl: null,
+              mapUrl: buildOpenStreetMapUrl(lat, lng, isState ? 9 : 12),
+            };
+            collected.push(norm);
+          }
+        }
+      } catch {
+        // Nominatim fallback is optional
       }
     }
 
@@ -1060,7 +1160,7 @@ export class OpenTravelGeoProvider implements GeoProvider {
         candidate.longitude
       );
       candidate.distanceKm = computedDist;
-      if (computedDist > radiusKm + 0.5) return;
+      if (computedDist > radiusKm) return;
       if (options.queryFilter) {
         const q = options.queryFilter.toLowerCase();
         const hay = `${candidate.name} ${candidate.description || ""} ${candidate.category}`.toLowerCase();

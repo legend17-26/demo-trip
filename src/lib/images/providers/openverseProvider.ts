@@ -2,8 +2,10 @@ import { fetchImageApiJson } from "@/lib/images/httpClient";
 import { generateSmartImageQueries } from "@/lib/images/queryGenerator";
 import {
   calculateImageRelevanceScore,
+  classifyImageMatchQuality,
   hasStrongDestinationEvidence,
   isValidPhotographicAsset,
+  normalizeHttpsImageUrl,
 } from "@/lib/images/relevance";
 import {
   DestinationImageProvider,
@@ -44,14 +46,17 @@ export class OpenverseProvider implements DestinationImageProvider {
     const photos: DestinationPhoto[] = [];
 
     for (const item of json?.results || []) {
-      const thumb = item.thumbnail || item.url;
-      const full = item.url || item.thumbnail;
+      // Use direct source HTTPS URL (Openverse /thumb/ proxy returns 403 HTML to browsers)
+      const directUrl = normalizeHttpsImageUrl(item.url);
+      const fallbackThumb = normalizeHttpsImageUrl(item.thumbnail);
+      const thumb = directUrl || fallbackThumb;
+      const full = directUrl || thumb;
       if (
         !thumb ||
         !full ||
         !isValidPhotographicAsset({
           title: item.title,
-          url: full,
+          url: thumb,
           width: item.width,
           height: item.height,
         })
@@ -87,6 +92,9 @@ export class OpenverseProvider implements DestinationImageProvider {
         height: item.height,
       });
 
+      const directNameInTitle = (item.title || "").toLowerCase().includes(query.placeName.toLowerCase());
+      const matchQuality = classifyImageMatchQuality(relevanceScore, directNameInTitle);
+
       photos.push({
         id: `openverse:${item.id}`,
         url: full,
@@ -100,10 +108,10 @@ export class OpenverseProvider implements DestinationImageProvider {
         sourceUrl: item.foreign_landing_url || item.url || null,
         width: item.width,
         height: item.height,
-        matchQuality: "exact",
+        matchQuality,
         matchedEntity: query.placeName,
         relevanceScore,
-        isVerifiedPhoto: true,
+        isVerifiedPhoto: matchQuality === "exact",
       });
 
       if (photos.length >= limit) break;
@@ -137,16 +145,14 @@ export class OpenverseProvider implements DestinationImageProvider {
       // Ignore
     }
 
-    // Try aliases or contextual queries if more needed
-    if (photos.length < limit && queryPlan.contextQueries.length > 0) {
-      for (const phrase of queryPlan.contextQueries.slice(0, 2)) {
-        if (photos.length >= limit) break;
-        try {
-          const results = await this.searchOpenverse(phrase, query, limit - photos.length);
-          addUnique(results);
-        } catch {
-          // Ignore
-        }
+    // Try at most 1 contextual query if primary returned nothing
+    if (photos.length === 0 && queryPlan.contextQueries.length > 0) {
+      const phrase = queryPlan.contextQueries[0];
+      try {
+        const results = await this.searchOpenverse(phrase, query, limit);
+        addUnique(results);
+      } catch {
+        // Ignore
       }
     }
 

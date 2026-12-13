@@ -26,13 +26,46 @@ function clearChatInputHint() {
     hint.classList.remove('is-visible');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function autoResizeChatField(field) {
+    if (!field) return;
+    field.style.height = 'auto';
+    field.style.height = `${Math.min(140, Math.max(48, field.scrollHeight))}px`;
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
     if (window.TripUI) {
         window.TripUI.syncNavbarSession();
     }
     const inputField = document.getElementById('chat-message-field');
+    const chatForm = document.getElementById('chat-input-form');
     if (inputField) {
-        inputField.addEventListener('input', clearChatInputHint);
+        inputField.addEventListener('input', () => {
+            clearChatInputHint();
+            autoResizeChatField(inputField);
+        });
+        inputField.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                if (chatForm && typeof chatForm.requestSubmit === 'function') {
+                    chatForm.requestSubmit();
+                } else {
+                    handleUserMessageSubmit({ preventDefault() {} });
+                }
+            }
+        });
+    }
+
+    if (window.TripUI && typeof window.TripUI.loadTravelAssistantHistory === 'function') {
+        const loaded = await window.TripUI.loadTravelAssistantHistory();
+        if (Array.isArray(loaded.messages) && loaded.messages.length > 0 && chatConversationHistory.length === 0) {
+            loaded.messages.forEach((m) => {
+                chatConversationHistory.push({ role: m.role, content: m.content });
+                appendMessageBubble(m.content, m.role === 'user' ? 'user-mode' : 'assistant-mode');
+            });
+        }
+        if (loaded.sessionExpired) {
+            showChatInputHint('Your sign-in session expired. You can keep chatting, or sign in again to save history.');
+        }
     }
 });
 
@@ -58,6 +91,7 @@ async function handleUserMessageSubmit(event) {
 
     clearChatInputHint();
     inputField.value = '';
+    autoResizeChatField(inputField);
     await sendAssistantQuery(userRawText);
 }
 
@@ -156,7 +190,11 @@ async function sendAssistantQuery(rawUserString, options = {}) {
                 if (chatConversationHistory.length > MAX_CHAT_HISTORY_ENTRIES) {
                     chatConversationHistory.splice(0, chatConversationHistory.length - MAX_CHAT_HISTORY_ENTRIES);
                 }
+                window.TripUI?.writeSessionChatHistory?.(chatConversationHistory);
                 appendMessageBubble(result.text, 'assistant-mode', result.links || [], false);
+                if (result.sessionExpired) {
+                    showChatInputHint('Your sign-in session expired. Sign in again to save chat history to your account.');
+                }
             } else {
                 appendMessageBubble(
                     result.text,

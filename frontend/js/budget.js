@@ -23,6 +23,24 @@ let isSavingBudget = false;
 let isSavingExpense = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
+    // Render estimator currency & chart immediately while session verification runs in parallel
+    const params = new URLSearchParams(window.location.search);
+    const storedDest = window.TripUI?.getSelectedDestination?.();
+    const detected = window.TripUI?.resolveCurrencyForCountry?.({
+        countryCode: params.get('countryCode') || storedDest?.countryCode || '',
+        countryName: params.get('country') || params.get('dest') || storedDest?.country || '',
+    });
+    if (detected?.code) {
+        activeBudgetCurrency = detected.code;
+        const currSelect = document.getElementById('budget-currency-select');
+        if (currSelect) {
+            window.TripUI.ensureCurrencyOption(currSelect, detected.code);
+            currSelect.value = detected.code;
+        }
+    }
+    syncCurrencyLabels(activeBudgetCurrency, false);
+    calculateFinancials();
+
     if (window.TripUI) {
         budgetUser = await window.TripUI.syncNavbarSession();
     }
@@ -30,8 +48,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!budgetUser) {
         const authBanner = document.getElementById('budget-auth-banner');
         if (authBanner) authBanner.style.display = 'block';
-        syncCurrencyLabels(activeBudgetCurrency);
-        calculateFinancials();
         return;
     }
 
@@ -161,13 +177,30 @@ function handleBudgetCurrencyChange(newCurrency) {
     calculateFinancials();
 }
 
-function syncCurrencyLabels(currency) {
+function syncCurrencyLabels(currency, animate = true) {
     const code = (currency || 'USD').toUpperCase();
+    const meta = window.TripUI?.getCurrencyMeta
+        ? window.TripUI.getCurrencyMeta(code)
+        : { code, symbol: code, shortLabel: code };
+    const displayLabel = meta.shortLabel || code;
+
     document.querySelectorAll('[data-curr-label]').forEach((el) => {
-        el.textContent = code;
+        const changed = el.textContent !== displayLabel;
+        el.textContent = displayLabel;
+        if (animate && changed) {
+            el.classList.remove('is-updated');
+            void el.offsetWidth;
+            el.classList.add('is-updated');
+            setTimeout(() => el.classList.remove('is-updated'), 650);
+        }
     });
+
+    const expCode = budgetUser && activeBudgetTripId ? serverTripCurrency : code;
+    const expMeta = window.TripUI?.getCurrencyMeta
+        ? window.TripUI.getCurrencyMeta(expCode)
+        : { code: expCode, shortLabel: expCode };
     const expBadge = document.getElementById('expense-currency-badge');
-    if (expBadge) expBadge.textContent = budgetUser && activeBudgetTripId ? serverTripCurrency : code;
+    if (expBadge) expBadge.textContent = expMeta.shortLabel || expCode;
 
     const decimals = window.TripUI ? window.TripUI.getCurrencyDecimals(code) : 2;
     const stepVal = decimals === 0 ? '1' : decimals === 3 ? '0.001' : '0.01';
@@ -202,8 +235,11 @@ async function loadTripBudgetAndExpenses(tripId) {
         serverTripCurrency = activeBudgetCurrency;
 
         const currSelect = document.getElementById('budget-currency-select');
-        if (currSelect) currSelect.value = activeBudgetCurrency;
-        syncCurrencyLabels(activeBudgetCurrency);
+        if (currSelect) {
+            window.TripUI?.ensureCurrencyOption?.(currSelect, activeBudgetCurrency);
+            currSelect.value = activeBudgetCurrency;
+        }
+        syncCurrencyLabels(activeBudgetCurrency, true);
 
         const alloc = data.allocatedBudget;
         document.getElementById('input-limit').value = String(alloc.totalEstimatedCost ?? 0);

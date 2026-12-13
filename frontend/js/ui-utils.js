@@ -13,46 +13,46 @@
     ]);
 
     const DESTINATION_PHOTOS = {
-        agra: "https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=900&q=80",
-        dubai: "https://images.unsplash.com/photo-1512453979798-5ea266f8880c?auto=format&fit=crop&w=900&q=80",
-        paris: "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=900&q=80",
-        tokyo: "https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=900&q=80",
-        kyoto: "https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=900&q=80",
-        bali: "https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=900&q=80",
-        goa: "https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=900&q=80",
-        london: "https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?auto=format&fit=crop&w=900&q=80",
-        rome: "https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=900&q=80",
-        barcelona: "https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=900&q=80",
-        amsterdam: "https://images.unsplash.com/photo-1534351590666-13e3e96b5017?auto=format&fit=crop&w=900&q=80",
-        berlin: "https://images.unsplash.com/photo-1560969184-10fe8719e047?auto=format&fit=crop&w=900&q=80",
-        reykjavik: "https://images.unsplash.com/photo-1504893524553-b855bce32c67?auto=format&fit=crop&w=900&q=80",
-        athens: "https://images.unsplash.com/photo-1555993539-1732b0258235?auto=format&fit=crop&w=900&q=80",
-        singapore: "https://images.unsplash.com/photo-1525625293386-3f8f99389edd?auto=format&fit=crop&w=900&q=80",
-        bangkok: "https://images.unsplash.com/photo-1508009603885-50cf7c579365?auto=format&fit=crop&w=900&q=80",
-        sydney: "https://images.unsplash.com/photo-1506973035872-a4ec16b8e8d9?auto=format&fit=crop&w=900&q=80",
-        mumbai: "https://images.unsplash.com/photo-1529253355930-ddbe423a2ac7?auto=format&fit=crop&w=900&q=80",
-        seoul: "https://images.unsplash.com/photo-1517154421773-0529f29ea451?auto=format&fit=crop&w=900&q=80",
-        auckland: "https://images.unsplash.com/photo-1507699622108-4be3abd695ad?auto=format&fit=crop&w=900&q=80",
-        "new york": "https://images.unsplash.com/photo-1496442226666-8d4d0e62e6e9?auto=format&fit=crop&w=900&q=80",
-        "los angeles": "https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=900&q=80",
-        toronto: "https://images.unsplash.com/photo-1517935706615-2717063c2225?auto=format&fit=crop&w=900&q=80",
-        "mexico city": "https://images.unsplash.com/photo-1518659526054-190340b32735?auto=format&fit=crop&w=900&q=80",
-        rio: "https://images.unsplash.com/photo-1483729558449-99ef09a8c325?auto=format&fit=crop&w=900&q=80",
-        "buenos aires": "https://images.unsplash.com/photo-1589909202802-8f4aadce1849?auto=format&fit=crop&w=900&q=80",
-        lima: "https://images.unsplash.com/photo-1531968455001-5c5272a41129?auto=format&fit=crop&w=900&q=80",
-        vancouver: "https://images.unsplash.com/photo-1559511260-66a654ae982a?auto=format&fit=crop&w=900&q=80",
-        cairo: "https://images.unsplash.com/photo-1539768942893-daf53e448371?auto=format&fit=crop&w=900&q=80",
-        "cape town": "https://images.unsplash.com/photo-1580060839134-75a5edca2e99?auto=format&fit=crop&w=900&q=80",
-        marrakech: "https://images.unsplash.com/photo-1597212618440-806262de4f6b?auto=format&fit=crop&w=900&q=80",
-        nairobi: "https://images.unsplash.com/photo-1611348524140-53c9a25263d6?auto=format&fit=crop&w=900&q=80",
-        johannesburg: "https://images.unsplash.com/photo-1577948000111-9c970dfe3743?auto=format&fit=crop&w=900&q=80",
-        zanzibar: "https://images.unsplash.com/photo-1586861635167-e5223aadc9fe?auto=format&fit=crop&w=900&q=80",
-        istanbul: "https://images.unsplash.com/photo-1524231757912-21f4fe3a7200?auto=format&fit=crop&w=900&q=80",
-        doha: "https://images.unsplash.com/photo-1559564484-e48b3e040ff4?auto=format&fit=crop&w=900&q=80",
-        riyadh: "https://images.unsplash.com/photo-1586724237569-f3d0c1dee8c6?auto=format&fit=crop&w=900&q=80",
-        muscat: "https://images.unsplash.com/photo-1580674684081-7617fbf3d745?auto=format&fit=crop&w=900&q=80",
-        switzerland: "https://images.unsplash.com/photo-1530122037265-a5f1f91d3b99?auto=format&fit=crop&w=900&q=80",
-        default: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=900&q=80"
+        agra: "https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=800&q=80",
+        dubai: "https://images.unsplash.com/photo-1512453979798-5ea266f8880c?auto=format&fit=crop&w=800&q=80",
+        paris: "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=800&q=80",
+        tokyo: "https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=800&q=80",
+        kyoto: "https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=800&q=80",
+        bali: "https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=800&q=80",
+        goa: "https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=800&q=80",
+        london: "https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?auto=format&fit=crop&w=800&q=80",
+        rome: "https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=800&q=80",
+        barcelona: "https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=800&q=80",
+        amsterdam: "https://images.unsplash.com/photo-1534351590666-13e3e96b5017?auto=format&fit=crop&w=800&q=80",
+        berlin: "https://images.unsplash.com/photo-1560969184-10fe8719e047?auto=format&fit=crop&w=800&q=80",
+        reykjavik: "https://images.unsplash.com/photo-1504893524553-b855bce32c67?auto=format&fit=crop&w=800&q=80",
+        athens: "https://images.unsplash.com/photo-1555993539-1732b0258235?auto=format&fit=crop&w=800&q=80",
+        singapore: "https://images.unsplash.com/photo-1525625293386-3f8f99389edd?auto=format&fit=crop&w=800&q=80",
+        bangkok: "https://images.unsplash.com/photo-1508009603885-50cf7c579365?auto=format&fit=crop&w=800&q=80",
+        sydney: "https://images.unsplash.com/photo-1506973035872-a4ec16b8e8d9?auto=format&fit=crop&w=800&q=80",
+        mumbai: "https://images.unsplash.com/photo-1529253355930-ddbe423a2ac7?auto=format&fit=crop&w=800&q=80",
+        seoul: "https://images.unsplash.com/photo-1517154421773-0529f29ea451?auto=format&fit=crop&w=800&q=80",
+        auckland: "https://images.unsplash.com/photo-1507699622108-4be3abd695ad?auto=format&fit=crop&w=800&q=80",
+        "new york": "https://images.unsplash.com/photo-1496442226666-8d4d0e62e6e9?auto=format&fit=crop&w=800&q=80",
+        "los angeles": "https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=800&q=80",
+        toronto: "https://images.unsplash.com/photo-1517935706615-2717063c2225?auto=format&fit=crop&w=800&q=80",
+        "mexico city": "https://images.unsplash.com/photo-1518659526054-190340b32735?auto=format&fit=crop&w=800&q=80",
+        rio: "https://images.unsplash.com/photo-1483729558449-99ef09a8c325?auto=format&fit=crop&w=800&q=80",
+        "buenos aires": "https://images.unsplash.com/photo-1589909202802-8f4aadce1849?auto=format&fit=crop&w=800&q=80",
+        lima: "https://images.unsplash.com/photo-1531968455001-5c5272a41129?auto=format&fit=crop&w=800&q=80",
+        vancouver: "https://images.unsplash.com/photo-1559511260-66a654ae982a?auto=format&fit=crop&w=800&q=80",
+        cairo: "https://images.unsplash.com/photo-1539768942893-daf53e448371?auto=format&fit=crop&w=800&q=80",
+        "cape town": "https://images.unsplash.com/photo-1580060839134-75a5edca2e99?auto=format&fit=crop&w=800&q=80",
+        marrakech: "https://images.unsplash.com/photo-1597212618440-806262de4f6b?auto=format&fit=crop&w=800&q=80",
+        nairobi: "https://images.unsplash.com/photo-1611348524140-53c9a25263d6?auto=format&fit=crop&w=800&q=80",
+        johannesburg: "https://images.unsplash.com/photo-1577948000111-9c970dfe3743?auto=format&fit=crop&w=800&q=80",
+        zanzibar: "https://images.unsplash.com/photo-1586861635167-e5223aadc9fe?auto=format&fit=crop&w=800&q=80",
+        istanbul: "https://images.unsplash.com/photo-1524231757912-21f4fe3a7200?auto=format&fit=crop&w=800&q=80",
+        doha: "https://images.unsplash.com/photo-1559564484-e48b3e040ff4?auto=format&fit=crop&w=800&q=80",
+        riyadh: "https://images.unsplash.com/photo-1586724237569-f3d0c1dee8c6?auto=format&fit=crop&w=800&q=80",
+        muscat: "https://images.unsplash.com/photo-1580674684081-7617fbf3d745?auto=format&fit=crop&w=800&q=80",
+        switzerland: "https://images.unsplash.com/photo-1530122037265-a5f1f91d3b99?auto=format&fit=crop&w=800&q=80",
+        default: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=800&q=80"
     };
 
     const SVG_ICONS = {
@@ -109,6 +109,300 @@
             }).format(num);
         } catch {
             return `${code} ${num.toFixed(decimals)}`;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 1 & 2 Shared Utilities: Inclusive Trip Duration & ISO Country->Currency
+    // -------------------------------------------------------------------------
+    const MAX_TRIP_DURATION_DAYS = 30;
+    const MS_PER_UTC_DAY = 24 * 60 * 60 * 1000;
+
+    function parseYmdUtcMs(dateStr) {
+        if (!dateStr || typeof dateStr !== "string") return null;
+        const m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        const year = Number(m[1]);
+        const month = Number(m[2]);
+        const day = Number(m[3]);
+        const utcMs = Date.UTC(year, month - 1, day);
+        const check = new Date(utcMs);
+        if (
+            check.getUTCFullYear() !== year ||
+            check.getUTCMonth() !== month - 1 ||
+            check.getUTCDate() !== day
+        ) {
+            return null;
+        }
+        return utcMs;
+    }
+
+    /**
+     * Calculates inclusive trip duration in days matching backend tripService.ts
+     * (e.g. Dec 10 -> Dec 10 = 1 day, Dec 10 -> Dec 11 = 2 days, Dec 10 -> Dec 16 = 7 days).
+     */
+    function calculateInclusiveTripDays(startDateStr, endDateStr) {
+        const hasStart = Boolean(startDateStr && String(startDateStr).trim());
+        const hasEnd = Boolean(endDateStr && String(endDateStr).trim());
+
+        if (!hasStart && !hasEnd) {
+            return { valid: false, days: null, errorCode: "MISSING_DATES", error: "Please select both start and end dates." };
+        }
+        if (!hasStart) {
+            return { valid: false, days: null, errorCode: "MISSING_START_DATE", error: "Please select a start date." };
+        }
+        if (!hasEnd) {
+            return { valid: false, days: null, errorCode: "MISSING_END_DATE", error: "Please select an end date." };
+        }
+
+        const startMs = parseYmdUtcMs(startDateStr);
+        const endMs = parseYmdUtcMs(endDateStr);
+        if (startMs === null || endMs === null) {
+            return { valid: false, days: null, errorCode: "INVALID_DATE", error: "Please select valid calendar dates." };
+        }
+        if (endMs < startMs) {
+            return { valid: false, days: null, errorCode: "END_BEFORE_START", error: "End date cannot be earlier than start date." };
+        }
+
+        const days = Math.floor((endMs - startMs) / MS_PER_UTC_DAY) + 1;
+        if (days > MAX_TRIP_DURATION_DAYS) {
+            return {
+                valid: false,
+                days,
+                errorCode: "EXCEEDS_MAX_DAYS",
+                error: `Trip duration (${days} days) cannot exceed ${MAX_TRIP_DURATION_DAYS} days.`,
+            };
+        }
+
+        return { valid: true, days, errorCode: null, error: null };
+    }
+
+    // ISO 3166-1 alpha-2 country code -> ISO 4217 currency code
+    // Multi-currency territories use their primary legal-tender travel default (documented; manual override allowed).
+    const ISO_COUNTRY_TO_CURRENCY = {
+        IN: "INR", US: "USD", GB: "GBP", JP: "JPY", AE: "AED", SG: "SGD", CA: "CAD", AU: "AUD",
+        DE: "EUR", FR: "EUR", IT: "EUR", ES: "EUR", NL: "EUR", BE: "EUR", AT: "EUR", PT: "EUR",
+        IE: "EUR", GR: "EUR", FI: "EUR", HR: "EUR", SK: "EUR", SI: "EUR", EE: "EUR", LV: "EUR",
+        LT: "EUR", LU: "EUR", MT: "EUR", CY: "EUR", MC: "EUR", SM: "EUR", VA: "EUR", AD: "EUR",
+        CH: "CHF", LI: "CHF", SE: "SEK", NO: "NOK", DK: "DKK", IS: "ISK", PL: "PLN", CZ: "CZK",
+        HU: "HUF", RO: "RON", BG: "BGN", TR: "TRY", RU: "RUB", UA: "UAH", RS: "RSD",
+        CN: "CNY", HK: "HKD", TW: "TWD", KR: "KRW", TH: "THB", ID: "IDR", MY: "MYR", PH: "PHP",
+        VN: "VND", KH: "KHR", LA: "LAK", MM: "MMK", LK: "LKR", NP: "NPR", MV: "MVR", BD: "BDT",
+        PK: "PKR", BT: "BTN", NZ: "NZD", FJ: "FJD",
+        SA: "SAR", QA: "QAR", OM: "OMR", KW: "KWD", BH: "BHD", JO: "JOD", IL: "ILS", EG: "EGP",
+        MA: "MAD", ZA: "ZAR", KE: "KES", TZ: "TZS", NG: "NGN", GH: "GHS", MU: "MUR", SC: "SCR",
+        MX: "MXN", BR: "BRL", AR: "ARS", CL: "CLP", CO: "COP", PE: "PEN", UY: "UYU", CR: "CRC",
+        EC: "USD", PA: "USD", SV: "USD", PR: "USD", ZW: "USD", CU: "CUP", DO: "DOP", JM: "JMD",
+    };
+
+    const COUNTRY_NAME_TO_ISO = {
+        india: "IN", bharat: "IN",
+        "united states": "US", "united states of america": "US", usa: "US", "u.s.": "US", "u.s.a.": "US", america: "US",
+        "united kingdom": "GB", uk: "GB", britain: "GB", "great britain": "GB", england: "GB", scotland: "GB", wales: "GB",
+        japan: "JP", nippon: "JP",
+        "united arab emirates": "AE", uae: "AE", emirates: "AE", dubai: "AE",
+        singapore: "SG",
+        canada: "CA",
+        australia: "AU",
+        germany: "DE", deutschland: "DE",
+        france: "FR", italy: "IT", italia: "IT", spain: "ES", espana: "ES",
+        netherlands: "NL", holland: "NL", belgium: "BE", austria: "AT", portugal: "PT",
+        ireland: "IE", greece: "GR", finland: "FI", croatia: "HR",
+        switzerland: "CH", schweiz: "CH", suisse: "CH",
+        sweden: "SE", norway: "NO", denmark: "DK", iceland: "IS", poland: "PL", "czech republic": "CZ", czechia: "CZ", hungary: "HU",
+        turkey: "TR", turkiye: "TR",
+        china: "CN", "hong kong": "HK", taiwan: "TW", "south korea": "KR", korea: "KR",
+        thailand: "TH", indonesia: "ID", malaysia: "MY", philippines: "PH", vietnam: "VN", "viet nam": "VN",
+        "sri lanka": "LK", nepal: "NP", maldives: "MV", bangladesh: "BD",
+        "new zealand": "NZ",
+        "saudi arabia": "SA", qatar: "QA", oman: "OM", kuwait: "KW", bahrain: "BH", jordan: "JO", israel: "IL",
+        egypt: "EG", morocco: "MA", "south africa": "ZA", kenya: "KE", tanzania: "TZ", mauritius: "MU",
+        mexico: "MX", brazil: "BR", brasil: "BR", argentina: "AR", chile: "CL", colombia: "CO", peru: "PE",
+        "costa rica": "CR", ecuador: "EC", panama: "PA",
+    };
+
+    const CURRENCY_METADATA = {
+        INR: { symbol: "₹", name: "Indian Rupee" },
+        USD: { symbol: "$", name: "US Dollar" },
+        GBP: { symbol: "£", name: "British Pound" },
+        EUR: { symbol: "€", name: "Euro" },
+        JPY: { symbol: "¥", name: "Japanese Yen" },
+        AED: { symbol: "AED", name: "UAE Dirham" },
+        SGD: { symbol: "S$", name: "Singapore Dollar" },
+        CAD: { symbol: "C$", name: "Canadian Dollar" },
+        AUD: { symbol: "A$", name: "Australian Dollar" },
+        CHF: { symbol: "CHF", name: "Swiss Franc" },
+        THB: { symbol: "฿", name: "Thai Baht" },
+        IDR: { symbol: "Rp", name: "Indonesian Rupiah" },
+        MYR: { symbol: "RM", name: "Malaysian Ringgit" },
+        KRW: { symbol: "₩", name: "South Korean Won" },
+        CNY: { symbol: "¥", name: "Chinese Yuan" },
+        HKD: { symbol: "HK$", name: "Hong Kong Dollar" },
+        NZD: { symbol: "NZ$", name: "New Zealand Dollar" },
+        ZAR: { symbol: "R", name: "South African Rand" },
+        BRL: { symbol: "R$", name: "Brazilian Real" },
+        MXN: { symbol: "MX$", name: "Mexican Peso" },
+        TRY: { symbol: "₺", name: "Turkish Lira" },
+        SAR: { symbol: "SAR", name: "Saudi Riyal" },
+        QAR: { symbol: "QAR", name: "Qatari Riyal" },
+        OMR: { symbol: "OMR", name: "Omani Rial" },
+        SEK: { symbol: "kr", name: "Swedish Krona" },
+        NOK: { symbol: "kr", name: "Norwegian Krone" },
+        DKK: { symbol: "kr", name: "Danish Krone" },
+        PLN: { symbol: "zł", name: "Polish Zloty" },
+        CZK: { symbol: "Kč", name: "Czech Koruna" },
+        PHP: { symbol: "₱", name: "Philippine Peso" },
+        VND: { symbol: "₫", name: "Vietnamese Dong" },
+        LKR: { symbol: "Rs", name: "Sri Lankan Rupee" },
+        NPR: { symbol: "Rs", name: "Nepalese Rupee" },
+        EGP: { symbol: "E£", name: "Egyptian Pound" },
+        MAD: { symbol: "MAD", name: "Moroccan Dirham" },
+        KES: { symbol: "KSh", name: "Kenyan Shilling" },
+    };
+
+    function getCurrencyMeta(currencyCode) {
+        const code = String(currencyCode || "USD").trim().toUpperCase();
+        if (CURRENCY_METADATA[code]) {
+            const m = CURRENCY_METADATA[code];
+            return {
+                code,
+                symbol: m.symbol,
+                name: m.name,
+                shortLabel: m.symbol === code ? code : `${m.symbol} ${code}`,
+                label: m.symbol === code ? `${code} — ${m.name}` : `${m.symbol} ${code} — ${m.name}`,
+            };
+        }
+        let symbol = code;
+        let name = code;
+        try {
+            const parts = new Intl.NumberFormat("en", {
+                style: "currency",
+                currency: code,
+                currencyDisplay: "narrowSymbol",
+            }).formatToParts(0);
+            const symPart = parts.find((p) => p.type === "currency");
+            if (symPart && symPart.value) symbol = symPart.value;
+        } catch {
+            // Keep ISO code
+        }
+        try {
+            if (typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
+                const dn = new Intl.DisplayNames(["en"], { type: "currency" });
+                name = dn.of(code) || code;
+            }
+        } catch {
+            // Keep ISO code
+        }
+        return {
+            code,
+            symbol,
+            name,
+            shortLabel: symbol === code ? code : `${symbol} ${code}`,
+            label: symbol === code ? `${code} — ${name}` : `${symbol} ${code} — ${name}`,
+        };
+    }
+
+    function lookupCachedCountriesDirectory() {
+        try {
+            if (typeof sessionStorage === "undefined") return [];
+            const raw = sessionStorage.getItem("tp_geo_countries_v1");
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed?.countries) ? parsed.countries : [];
+        } catch {
+            return [];
+        }
+    }
+
+    /**
+     * Resolves ISO 4217 currency from an ISO 3166-1 country code (preferred) or country name.
+     * Uses both built-in ISO tables and cached /api/geo/countries (250 countries) without relying on browser locale.
+     */
+    function resolveCurrencyForCountry(input) {
+        const rawCode = typeof input === "string" ? "" : (input?.countryCode || "");
+        const rawName = typeof input === "string" ? input : (input?.countryName || input?.country || "");
+
+        const isoCode = String(rawCode).trim().toUpperCase();
+        const cachedCountries = lookupCachedCountriesDirectory();
+
+        if (/^[A-Z]{2}$/.test(isoCode)) {
+            if (ISO_COUNTRY_TO_CURRENCY[isoCode]) {
+                return {
+                    ...getCurrencyMeta(ISO_COUNTRY_TO_CURRENCY[isoCode]),
+                    countryCode: isoCode,
+                    matchedBy: "countryCode",
+                };
+            }
+            const dirHit = cachedCountries.find((c) => c.isoCode === isoCode && c.currency);
+            if (dirHit && /^[A-Z]{3}$/.test(String(dirHit.currency).toUpperCase())) {
+                return {
+                    ...getCurrencyMeta(dirHit.currency),
+                    countryCode: isoCode,
+                    matchedBy: "countryDirectory",
+                };
+            }
+        }
+
+        const cleanName = String(rawName)
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .trim()
+            .toLowerCase();
+
+        if (!cleanName) return null;
+
+        // If a multi-segment string was supplied (e.g. "Karnataka, India"), inspect segments from right to left
+        const segments = cleanName.split(",").map((s) => s.trim()).filter(Boolean);
+        const candidates = segments.length > 1 ? [...segments].reverse() : [cleanName];
+
+        for (const cand of candidates) {
+            // 2-letter code typed directly in country field
+            const upperCand = cand.toUpperCase();
+            if (/^[A-Z]{2}$/.test(upperCand) && ISO_COUNTRY_TO_CURRENCY[upperCand]) {
+                return {
+                    ...getCurrencyMeta(ISO_COUNTRY_TO_CURRENCY[upperCand]),
+                    countryCode: upperCand,
+                    matchedBy: "countryCode",
+                };
+            }
+
+            if (COUNTRY_NAME_TO_ISO[cand]) {
+                const mappedIso = COUNTRY_NAME_TO_ISO[cand];
+                return {
+                    ...getCurrencyMeta(ISO_COUNTRY_TO_CURRENCY[mappedIso]),
+                    countryCode: mappedIso,
+                    matchedBy: "countryName",
+                };
+            }
+
+            const dirMatch = cachedCountries.find(
+                (c) =>
+                    c.name?.toLowerCase() === cand ||
+                    (Array.isArray(c.aliases) && c.aliases.some((a) => String(a).toLowerCase() === cand))
+            );
+            if (dirMatch && dirMatch.currency && /^[A-Z]{3}$/.test(String(dirMatch.currency).toUpperCase())) {
+                return {
+                    ...getCurrencyMeta(dirMatch.currency),
+                    countryCode: dirMatch.isoCode,
+                    matchedBy: "countryDirectory",
+                };
+            }
+        }
+
+        return null;
+    }
+
+    function ensureCurrencyOption(selectEl, currencyCode) {
+        if (!selectEl || !currencyCode) return;
+        const code = String(currencyCode).trim().toUpperCase();
+        if (!/^[A-Z]{3}$/.test(code)) return;
+        const meta = getCurrencyMeta(code);
+        const existing = Array.from(selectEl.options || []).find((o) => o.value === code);
+        if (!existing) {
+            const opt = document.createElement("option");
+            opt.value = code;
+            opt.textContent = meta.label;
+            selectEl.appendChild(opt);
         }
     }
 
@@ -215,6 +509,9 @@
         }
 
         if (!response.ok) {
+            if (response.status === 401) {
+                clearAuthCache();
+            }
             const message = extractApiError(
                 payload,
                 `Request failed with status ${response.status}`
@@ -354,8 +651,12 @@
         const navLinks = document.querySelector(".nav-links");
         if (!navbar || !navLinks) return;
 
-        // Skip if page already embeds its own custom mobile toggle (e.g. homepage)
-        if (navbar.querySelector(".nav-mobile-toggle")) return;
+        // Idempotent guard: skip if already initialized or page embeds custom toggle
+        if (navbar.dataset.tpMobileNavInit === "true" || navbar.querySelector(".nav-mobile-toggle")) {
+            navbar.dataset.tpMobileNavInit = "true";
+            return;
+        }
+        navbar.dataset.tpMobileNavInit = "true";
 
         const toggleBtn = document.createElement("button");
         toggleBtn.type = "button";
@@ -510,7 +811,10 @@
         observeAnimatedCards(document);
 
         if (typeof MutationObserver === "undefined" || cardMutationObserver || !document.body) return;
-        const debouncedObserve = debounce(() => observeAnimatedCards(document), 80);
+        const debouncedObserve = debounce(() => {
+            observeAnimatedCards(document);
+            attachImageFallbacks(document);
+        }, 80);
         cardMutationObserver = new MutationObserver((mutations) => {
             for (const m of mutations) {
                 if (m.addedNodes && m.addedNodes.length > 0) {
@@ -583,6 +887,9 @@
     // -------------------------------------------------------------------------
     const MAX_CHAT_CLIENT_HISTORY = 10;
     const MAX_CHAT_CLIENT_INPUT_LENGTH = 1000;
+    const CHAT_CLIENT_TIMEOUT_MS = 30000;
+    const CHAT_HISTORY_STORAGE_KEY = "tp_assistant_chat_history_v1";
+    let activeChatConversationId = null;
 
     function normalizeChatHistory(history) {
         if (!Array.isArray(history)) return [];
@@ -599,6 +906,71 @@
                 role: item.role,
                 content: item.content.trim().slice(0, 2000)
             }));
+    }
+
+    function readSessionChatHistory() {
+        try {
+            if (typeof sessionStorage === "undefined") return [];
+            const raw = sessionStorage.getItem(CHAT_HISTORY_STORAGE_KEY);
+            if (!raw) return [];
+            return normalizeChatHistory(JSON.parse(raw));
+        } catch {
+            return [];
+        }
+    }
+
+    function writeSessionChatHistory(history) {
+        try {
+            if (typeof sessionStorage === "undefined") return;
+            sessionStorage.setItem(
+                CHAT_HISTORY_STORAGE_KEY,
+                JSON.stringify(normalizeChatHistory(history))
+            );
+        } catch {
+            // Ignore storage restrictions
+        }
+    }
+
+    async function loadTravelAssistantHistory() {
+        const localFallback = readSessionChatHistory();
+        try {
+            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+            try {
+                const res = await fetch("/api/chat", {
+                    method: "GET",
+                    headers: { Accept: "application/json" },
+                    credentials: "include",
+                    signal: controller ? controller.signal : undefined,
+                });
+                if (!res.ok) {
+                    return { messages: localFallback, sessionExpired: false, conversationId: activeChatConversationId };
+                }
+                const payload = await res.json().catch(() => null);
+                const data = payload?.data;
+                if (data?.conversationId) {
+                    activeChatConversationId = data.conversationId;
+                }
+                const serverMsgs = normalizeChatHistory(data?.messages || []);
+                if (serverMsgs.length > 0) {
+                    writeSessionChatHistory(serverMsgs);
+                    return {
+                        messages: serverMsgs,
+                        sessionExpired: Boolean(data?.sessionExpired),
+                        conversationId: activeChatConversationId,
+                    };
+                }
+                return {
+                    messages: localFallback,
+                    sessionExpired: Boolean(data?.sessionExpired),
+                    conversationId: activeChatConversationId,
+                };
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        } catch {
+            return { messages: localFallback, sessionExpired: false, conversationId: activeChatConversationId };
+        }
     }
 
     async function resolveTravelAssistantReply(rawUserString, history = []) {
@@ -624,16 +996,30 @@
         }
 
         const safeHistory = normalizeChatHistory(history);
+        const selectedDest = getSelectedDestination();
+        const requestBody = {
+            message: clean,
+            history: safeHistory,
+        };
+        if (activeChatConversationId) {
+            requestBody.conversationId = activeChatConversationId;
+        }
+        if (selectedDest?.displayName) {
+            requestBody.destinationContext = selectedDest.displayName;
+        }
+
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timeoutId = controller
+            ? setTimeout(() => controller.abort(), CHAT_CLIENT_TIMEOUT_MS)
+            : null;
 
         try {
             const res = await fetch("/api/chat", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "include",
-                body: JSON.stringify({
-                    message: clean,
-                    history: safeHistory
-                })
+                signal: controller ? controller.signal : undefined,
+                body: JSON.stringify(requestBody)
             });
 
             let payload = null;
@@ -678,15 +1064,34 @@
                 };
             }
 
+            if (payload?.data?.conversationId) {
+                activeChatConversationId = payload.data.conversationId;
+            }
+            if (payload?.data?.sessionExpired) {
+                clearAuthCache();
+            }
+
             return {
                 ok: true,
                 retryable: false,
                 code: "OK",
                 model: payload?.data?.model || "",
                 text: replyText,
-                links: Array.isArray(payload?.data?.links) ? payload.data.links : []
+                links: Array.isArray(payload?.data?.links) ? payload.data.links : [],
+                conversationId: payload?.data?.conversationId || null,
+                persisted: Boolean(payload?.data?.persisted),
+                sessionExpired: Boolean(payload?.data?.sessionExpired),
             };
-        } catch {
+        } catch (err) {
+            if (err && err.name === "AbortError") {
+                return {
+                    ok: false,
+                    retryable: true,
+                    code: "CLIENT_TIMEOUT",
+                    text: "The AI Travel Assistant took too long to respond. Please try again.",
+                    links: []
+                };
+            }
             return {
                 ok: false,
                 retryable: true,
@@ -694,6 +1099,8 @@
                 text: "Unable to reach the TripPlanner AI service right now. Check your connection and try again.",
                 links: []
             };
+        } finally {
+            if (timeoutId) clearTimeout(timeoutId);
         }
     }
 
@@ -840,17 +1247,22 @@
             ]
         );
 
-        // Input form
+        // Input form (supports Enter to send, Shift+Enter for multiline input)
         const form = document.createElement("form");
         form.className = "tp-assistant-form";
         form.noValidate = true;
-        const input = document.createElement("input");
-        input.type = "text";
+        const input = document.createElement("textarea");
+        input.rows = 1;
         input.className = "tp-assistant-input";
         input.placeholder = "Ask about a city, budget, or hotels...";
-        input.setAttribute("aria-label", "Message Travel Assistant");
+        input.setAttribute("aria-label", "Message Travel Assistant (Enter to send, Shift+Enter for new line)");
         input.maxLength = MAX_CHAT_CLIENT_INPUT_LENGTH;
         input.autocomplete = "off";
+
+        const autoResizeWidgetInput = () => {
+            input.style.height = "auto";
+            input.style.height = `${Math.min(110, Math.max(40, input.scrollHeight))}px`;
+        };
 
         const sendBtn = document.createElement("button");
         sendBtn.type = "submit";
@@ -874,10 +1286,37 @@
             hintEl.classList.remove("is-visible");
         };
 
-        input.addEventListener("input", clearWidgetHint);
+        input.addEventListener("input", () => {
+            clearWidgetHint();
+            autoResizeWidgetInput();
+        });
+
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                if (typeof form.requestSubmit === "function") {
+                    form.requestSubmit();
+                } else {
+                    form.dispatchEvent(new Event("submit", { cancelable: true }));
+                }
+            }
+        });
 
         let isResponding = false;
+        let hasLoadedHistory = false;
         const widgetHistory = [];
+
+        const hydrateWidgetHistoryOnce = async () => {
+            if (hasLoadedHistory) return;
+            hasLoadedHistory = true;
+            const loaded = await loadTravelAssistantHistory();
+            if (Array.isArray(loaded.messages) && loaded.messages.length > 0 && widgetHistory.length === 0) {
+                loaded.messages.forEach((m) => {
+                    widgetHistory.push({ role: m.role, content: m.content });
+                    appendWidgetMsg(m.content, m.role === "user" ? "is-user" : "is-bot");
+                });
+            }
+        };
 
         const submitPrompt = async (promptText, options = {}) => {
             const trimmed = String(promptText || "").trim();
@@ -912,7 +1351,11 @@
                     if (widgetHistory.length > MAX_CHAT_CLIENT_HISTORY) {
                         widgetHistory.splice(0, widgetHistory.length - MAX_CHAT_CLIENT_HISTORY);
                     }
+                    writeSessionChatHistory(widgetHistory);
                     appendWidgetMsg(result.text, "is-bot", result.links || []);
+                    if (result.sessionExpired) {
+                        showWidgetHint("Your sign-in session expired. Sign in again to save chat history to your account.");
+                    }
                 } else {
                     appendWidgetMsg(
                         result.text,
@@ -933,6 +1376,7 @@
                 isResponding = false;
                 sendBtn.disabled = false;
                 input.disabled = false;
+                autoResizeWidgetInput();
                 input.focus();
             }
         };
@@ -948,6 +1392,7 @@
 
         form.addEventListener("submit", (e) => {
             e.preventDefault();
+            if (isResponding) return;
             const val = input.value.trim();
             if (!val) {
                 showWidgetHint("Please enter a travel question first.");
@@ -955,6 +1400,7 @@
                 return;
             }
             input.value = "";
+            autoResizeWidgetInput();
             submitPrompt(val);
         });
 
@@ -991,6 +1437,7 @@
             launcher.setAttribute("aria-label", open ? "Close Travel Assistant" : "Open Travel Assistant");
             panel.setAttribute("aria-hidden", open ? "false" : "true");
             if (open) {
+                hydrateWidgetHistoryOnce();
                 setTimeout(() => input.focus(), 40);
             }
         };
@@ -1016,9 +1463,92 @@
         document.body.appendChild(root);
     }
 
+    const NAV_SESSION_HINT_KEY = "tp_nav_session_hint_v1";
+    const NAV_SESSION_HINT_TTL_MS = 45 * 1000;
+    const PROTECTED_AUTH_PAGES = new Set(["/profile.html", "/planner.html", "/budget.html"]);
+
     let cachedAuthPromise = null;
+
+    function readNavSessionHint() {
+        try {
+            if (typeof sessionStorage === "undefined") return null;
+            const raw = sessionStorage.getItem(NAV_SESSION_HINT_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed.ts !== "number") return null;
+            if (Date.now() - parsed.ts > NAV_SESSION_HINT_TTL_MS) {
+                sessionStorage.removeItem(NAV_SESSION_HINT_KEY);
+                return null;
+            }
+            return parsed;
+        } catch {
+            return null;
+        }
+    }
+
+    function writeNavSessionHint(user) {
+        try {
+            if (typeof sessionStorage === "undefined") return;
+            if (user) {
+                sessionStorage.setItem(
+                    NAV_SESSION_HINT_KEY,
+                    JSON.stringify({
+                        ts: Date.now(),
+                        authenticated: true,
+                        firstName: (user.fullName || user.username || "Explorer").split(" ")[0],
+                        avatar: user.profile?.profileImage || "✈️",
+                    })
+                );
+            } else {
+                sessionStorage.setItem(
+                    NAV_SESSION_HINT_KEY,
+                    JSON.stringify({ ts: Date.now(), authenticated: false })
+                );
+            }
+        } catch {
+            // Ignore storage restrictions
+        }
+    }
+
     function clearAuthCache() {
         cachedAuthPromise = null;
+        try {
+            if (typeof sessionStorage !== "undefined") {
+                sessionStorage.removeItem(NAV_SESSION_HINT_KEY);
+            }
+        } catch {
+            // Ignore storage restrictions
+        }
+    }
+
+    function renderNavbarUserState(firstName, avatar) {
+        const navAuthContainers = document.querySelectorAll(".nav-auth");
+        navAuthContainers.forEach((container) => {
+            if (container.dataset.skipGlobalSync === "true") return;
+            container.innerHTML = "";
+
+            const profileLink = document.createElement("a");
+            profileLink.href = "profile.html";
+            profileLink.className = "nav-user-pill";
+
+            const avatarSpan = document.createElement("span");
+            avatarSpan.textContent = avatar || "✈️";
+            const greetingText = document.createTextNode(` ${firstName}`);
+            profileLink.appendChild(avatarSpan);
+            profileLink.appendChild(greetingText);
+
+            const logoutBtn = document.createElement("button");
+            logoutBtn.type = "button";
+            logoutBtn.className = "btn-logout-nav";
+            logoutBtn.textContent = "Logout";
+            logoutBtn.addEventListener("click", (e) => {
+                e.preventDefault();
+                logoutUser();
+            });
+
+            container.appendChild(profileLink);
+            container.appendChild(logoutBtn);
+        });
     }
 
     async function logoutUser() {
@@ -1040,6 +1570,22 @@
     async function syncNavbarSession(forceRefresh = false) {
         initMobileNavbar();
         try {
+            const currentPath = (global.location?.pathname || "").toLowerCase();
+            const isProtectedPage = PROTECTED_AUTH_PAGES.has(currentPath);
+
+            // On public pages only, reuse a fresh (<45s) non-sensitive navbar display hint to avoid
+            // redundant /api/auth/me DB roundtrips on every click. Protected pages always verify live.
+            if (!forceRefresh && !isProtectedPage) {
+                const hint = readNavSessionHint();
+                if (hint) {
+                    if (hint.authenticated && hint.firstName) {
+                        renderNavbarUserState(hint.firstName, hint.avatar);
+                        return { fullName: hint.firstName, profile: { profileImage: hint.avatar } };
+                    }
+                    return null;
+                }
+            }
+
             if (forceRefresh) {
                 cachedAuthPromise = null;
             }
@@ -1053,6 +1599,9 @@
                         return await res.json();
                     }
                     cachedAuthPromise = null;
+                    if (res.status === 401) {
+                        writeNavSessionHint(null);
+                    }
                     return null;
                 }).catch(() => {
                     cachedAuthPromise = null;
@@ -1064,40 +1613,140 @@
             const user = result?.data?.user || null;
             if (!user) return null;
 
+            writeNavSessionHint(user);
             const firstName = (user.fullName || user.username || "Explorer").split(" ")[0];
-            const navAuthContainers = document.querySelectorAll(".nav-auth");
-
-            navAuthContainers.forEach((container) => {
-                if (container.dataset.skipGlobalSync === "true") return;
-                container.innerHTML = "";
-
-                const profileLink = document.createElement("a");
-                profileLink.href = "profile.html";
-                profileLink.className = "nav-user-pill";
-
-                const avatarSpan = document.createElement("span");
-                avatarSpan.textContent = user.profile?.profileImage || "✈️";
-                const greetingText = document.createTextNode(` ${firstName}`);
-                profileLink.appendChild(avatarSpan);
-                profileLink.appendChild(greetingText);
-
-                const logoutBtn = document.createElement("button");
-                logoutBtn.type = "button";
-                logoutBtn.className = "btn-logout-nav";
-                logoutBtn.textContent = "Logout";
-                logoutBtn.addEventListener("click", (e) => {
-                    e.preventDefault();
-                    logoutUser();
-                });
-
-                container.appendChild(profileLink);
-                container.appendChild(logoutBtn);
-            });
+            renderNavbarUserState(firstName, user.profile?.profileImage || "✈️");
 
             return user;
         } catch {
             return null;
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Selective Navigation Prefetching & Lightweight Transition Progress Bar
+    // -------------------------------------------------------------------------
+    const PREFETCHABLE_NAV_PAGES = new Set([
+        "index.html",
+        "search.html",
+        "budget.html",
+        "recommendations.html",
+        "map.html",
+        "planner.html",
+        "chatbot.html",
+    ]);
+    const prefetchedPages = new Set();
+
+    function prefetchNavPage(href) {
+        if (typeof document === "undefined" || !href) return;
+        const conn = typeof navigator !== "undefined" ? navigator.connection : null;
+        if (conn && (conn.saveData || conn.effectiveType === "2g" || conn.effectiveType === "slow-2g")) {
+            return;
+        }
+        const cleanPage = href.split(/[?#]/)[0].replace(/^\/+/, "");
+        if (!PREFETCHABLE_NAV_PAGES.has(cleanPage) || prefetchedPages.has(cleanPage)) {
+            return;
+        }
+        const currentPage = (global.location?.pathname || "").replace(/^\/+/, "") || "index.html";
+        if (cleanPage === currentPage) return;
+
+        prefetchedPages.add(cleanPage);
+        const link = document.createElement("link");
+        link.rel = "prefetch";
+        link.as = "document";
+        link.href = cleanPage;
+        document.head?.appendChild(link);
+    }
+
+    function initSpeculationRules() {
+        if (typeof document === "undefined" || !document.head) return;
+        if (document.getElementById("tp-speculation-rules")) return;
+        if (typeof HTMLScriptElement === "undefined" || !HTMLScriptElement.supports || !HTMLScriptElement.supports("speculationrules")) {
+            return;
+        }
+        const conn = typeof navigator !== "undefined" ? navigator.connection : null;
+        if (conn && (conn.saveData || conn.effectiveType === "2g" || conn.effectiveType === "slow-2g")) {
+            return;
+        }
+        const script = document.createElement("script");
+        script.id = "tp-speculation-rules";
+        script.type = "speculationrules";
+        script.textContent = JSON.stringify({
+            prefetch: [
+                {
+                    source: "document",
+                    where: {
+                        and: [
+                            { href_matches: "/*.html*" },
+                            { not: { href_matches: "/profile.html*" } },
+                            { not: { href_matches: "/login.html*" } }
+                        ]
+                    },
+                    eagerness: "moderate"
+                }
+            ]
+        });
+        document.head.appendChild(script);
+    }
+
+    function initSelectiveNavPrefetch() {
+        if (typeof document === "undefined" || !document.body) return;
+        if (document.body.dataset.tpNavPrefetchInit === "true") return;
+        document.body.dataset.tpNavPrefetchInit = "true";
+
+        initSpeculationRules();
+
+        const navLinks = document.querySelectorAll(".navbar a[href]");
+        navLinks.forEach((anchor) => {
+            const href = anchor.getAttribute("href") || "";
+            const cleanPage = href.split(/[?#]/)[0].replace(/^\/+/, "");
+            if (!PREFETCHABLE_NAV_PAGES.has(cleanPage)) return;
+            const trigger = () => prefetchNavPage(cleanPage);
+            anchor.addEventListener("pointerenter", trigger, { once: true, passive: true });
+            anchor.addEventListener("touchstart", trigger, { once: true, passive: true });
+            anchor.addEventListener("focus", trigger, { once: true, passive: true });
+        });
+    }
+
+    function initNavigationProgressIndicator() {
+        if (typeof document === "undefined" || !document.body) return;
+        if (document.body.dataset.tpNavProgressInit === "true") return;
+        document.body.dataset.tpNavProgressInit = "true";
+        let bar = document.getElementById("tp-nav-progress");
+        if (!bar) {
+            bar = document.createElement("div");
+            bar.id = "tp-nav-progress";
+            bar.className = "tp-nav-progress";
+            bar.setAttribute("aria-hidden", "true");
+            document.body.appendChild(bar);
+        }
+
+        const resetBar = () => bar.classList.remove("is-active");
+        global.addEventListener("pageshow", resetBar);
+
+        document.addEventListener("click", (e) => {
+            if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+                return;
+            }
+            const anchor = e.target?.closest?.("a[href]");
+            if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
+            const rawHref = anchor.getAttribute("href") || "";
+            if (!rawHref || rawHref.startsWith("#") || /^(mailto:|tel:|javascript:)/i.test(rawHref)) {
+                return;
+            }
+            try {
+                const targetUrl = new URL(rawHref, global.location.href);
+                if (
+                    targetUrl.origin === global.location.origin &&
+                    targetUrl.pathname !== global.location.pathname
+                ) {
+                    bar.classList.add("is-active");
+                    setTimeout(resetBar, 4000);
+                }
+            } catch {
+                // Ignore invalid URLs
+            }
+        });
     }
 
     const TRIP_BASKET_KEY = "tp_multi_dest_basket_v1";
@@ -1538,6 +2187,10 @@
     global.TripUI = {
         escapeHtml,
         getCurrencyDecimals,
+        getCurrencyMeta,
+        resolveCurrencyForCountry,
+        ensureCurrencyOption,
+        calculateInclusiveTripDays,
         formatMoney,
         formatDate,
         toDateInputValue,
@@ -1556,6 +2209,8 @@
         attachImageFallbacks,
         createSafeImageFallbackNode,
         resolveTravelAssistantReply,
+        loadTravelAssistantHistory,
+        writeSessionChatHistory,
         initFloatingTravelAssistant,
         syncNavbarSession,
         clearAuthCache,
@@ -1593,6 +2248,8 @@
             initCardAnimations();
             attachImageFallbacks(document);
             initFloatingTravelAssistant();
+            initSelectiveNavPrefetch();
+            initNavigationProgressIndicator();
         });
     }
 })(window);

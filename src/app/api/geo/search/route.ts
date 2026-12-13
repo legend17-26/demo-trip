@@ -31,15 +31,19 @@ export async function GET(req: NextRequest) {
         limit: Math.min(8, Math.max(1, parsed.limit || 8)),
       });
 
-      return jsonSuccess({
-        query: parsed.q,
-        provider: result.provider,
-        cached: result.cached,
-        scope: result.scope,
-        preferredCountryCode: result.preferredCountryCode,
-        count: result.items.length,
-        places: result.items,
-      });
+      return jsonSuccess(
+        {
+          query: parsed.q,
+          provider: result.provider,
+          cached: result.cached,
+          scope: result.scope,
+          preferredCountryCode: result.preferredCountryCode,
+          count: result.items.length,
+          places: result.items,
+        },
+        200,
+        { "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=600" }
+      );
     }
 
     const result = await searchGlobalPlaces({
@@ -51,13 +55,17 @@ export async function GET(req: NextRequest) {
       limit: parsed.limit,
     });
 
-    return jsonSuccess({
-      query: parsed.q,
-      provider: result.provider,
-      cached: result.cached,
-      count: result.items.length,
-      places: result.items,
-    });
+    return jsonSuccess(
+      {
+        query: parsed.q,
+        provider: result.provider,
+        cached: result.cached,
+        count: result.items.length,
+        places: result.items,
+      },
+      200,
+      { "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=600" }
+    );
   } catch (err) {
     return handleApiError(err);
   }

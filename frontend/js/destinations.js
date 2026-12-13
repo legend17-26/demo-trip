@@ -53,6 +53,10 @@ let discoveryMap = null;
 let discoveryMarkers = [];
 let detailMiniMap = null;
 let isExplorerUserSignedIn = false;
+let activeGlobalSearchAbort = null;
+let activeGlobalSearchSeq = 0;
+let activeDiscoverAbort = null;
+let activeDiscoverSeq = 0;
 
 // -----------------------------------------------------------------------------
 // Destinations Hero Background Slideshow Controller
@@ -73,19 +77,28 @@ function initDestHeroBackgroundSlideshow() {
     let timerId = null;
     const SLIDE_DURATION = 5000; // 5 seconds per requirement
 
-    // Preload all slide images to prevent network flash, with graceful fallback
-    slides.forEach((slide) => {
-        const bgDiv = slide.querySelector('.dest-hero-slide-bg');
-        if (!bgDiv) return;
-        const match = bgDiv.style.backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
-        if (match && match[1]) {
-            const img = new Image();
-            img.src = match[1];
-            img.onerror = () => {
-                bgDiv.style.backgroundImage = "url('images/hero-slides/fallback.jpg')";
-            };
+    function ensureDestSlideLoaded(slideEl) {
+        const bgDiv = slideEl?.querySelector('.dest-hero-slide-bg');
+        if (!bgDiv || bgDiv.dataset.bgLoaded === 'true') return;
+        const rawSrc =
+            bgDiv.dataset.bg ||
+            (bgDiv.style.backgroundImage.match(/url\(['"]?(.*?)['"]?\)/)?.[1] || '');
+        if (!rawSrc) return;
+        bgDiv.dataset.bgLoaded = 'true';
+        if (!bgDiv.style.backgroundImage) {
+            bgDiv.style.backgroundImage = `url('${rawSrc}')`;
         }
-    });
+        const img = new Image();
+        img.decoding = 'async';
+        img.onerror = () => {
+            bgDiv.style.backgroundImage = "url('images/hero-slides/fallback.jpg')";
+        };
+        img.src = rawSrc;
+    }
+
+    // Load active slide 0 immediately; defer slide 1 until after initial render
+    ensureDestSlideLoaded(slides[0]);
+    setTimeout(() => ensureDestSlideLoaded(slides[1]), 1800);
 
     function showSlide(nextIndex, direction = 'forward') {
         if (isTransitioning || nextIndex === currentIndex) return;
@@ -93,6 +106,7 @@ function initDestHeroBackgroundSlideshow() {
 
         const currentSlide = slides[currentIndex];
         const nextSlide = slides[nextIndex];
+        ensureDestSlideLoaded(nextSlide);
 
         // Prepare next slide position before triggering css transition
         nextSlide.classList.remove('is-active', 'is-leaving-left', 'is-leaving-right');
@@ -134,16 +148,9 @@ function initDestHeroBackgroundSlideshow() {
             });
         }
 
-        // Preload upcoming slide
+        // Lazily load only the upcoming slide
         const upcomingIndex = (nextIndex + 1) % slides.length;
-        const upcomingBg = slides[upcomingIndex]?.querySelector('.dest-hero-slide-bg');
-        if (upcomingBg) {
-            const match = upcomingBg.style.backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
-            if (match && match[1]) {
-                const preloader = new Image();
-                preloader.src = match[1];
-            }
-        }
+        ensureDestSlideLoaded(slides[upcomingIndex]);
 
         // Reset outgoing slide once animation finishes (1250ms transition)
         setTimeout(() => {
@@ -202,9 +209,15 @@ function initDestHeroBackgroundSlideshow() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+    // Non-blocking navbar session sync so hero, search, and destination layout render immediately
     if (window.TripUI) {
-        const user = await window.TripUI.syncNavbarSession();
-        isExplorerUserSignedIn = Boolean(user);
+        window.TripUI.syncNavbarSession()
+            .then((user) => {
+                isExplorerUserSignedIn = Boolean(user);
+            })
+            .catch(() => {
+                isExplorerUserSignedIn = false;
+            });
     }
 
     initDestHeroBackgroundSlideshow();
@@ -291,9 +304,38 @@ document.addEventListener('DOMContentLoaded', async () => {
 // -----------------------------------------------------------------------------
 
 async function loadAllCountriesDirectory() {
+    const COUNTRIES_CACHE_KEY = 'tp_geo_countries_v1';
+    const COUNTRIES_TTL_MS = 10 * 60 * 1000;
     try {
-        const res = await window.TripUI.apiFetch('/api/geo/countries');
-        allCountriesCache = res.data?.countries || [];
+        let cachedCountries = null;
+        try {
+            const raw = sessionStorage.getItem(COUNTRIES_CACHE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && Array.isArray(parsed.countries) && Date.now() - parsed.ts < COUNTRIES_TTL_MS) {
+                    cachedCountries = parsed.countries;
+                }
+            }
+        } catch {
+            // Ignore storage restrictions
+        }
+
+        if (cachedCountries && cachedCountries.length > 0) {
+            allCountriesCache = cachedCountries;
+        } else {
+            const res = await window.TripUI.apiFetch('/api/geo/countries');
+            allCountriesCache = res.data?.countries || [];
+            try {
+                if (allCountriesCache.length > 0) {
+                    sessionStorage.setItem(
+                        COUNTRIES_CACHE_KEY,
+                        JSON.stringify({ ts: Date.now(), countries: allCountriesCache })
+                    );
+                }
+            } catch {
+                // Ignore storage quota errors
+            }
+        }
 
         const note = document.getElementById('country-coverage-note');
         if (note) {
@@ -1636,6 +1678,14 @@ async function executeDirectGlobalSearch(overrideQuery, options = {}) {
         });
     }
 
+    if (activeGlobalSearchAbort) {
+        activeGlobalSearchAbort.abort();
+        activeGlobalSearchAbort = null;
+    }
+    const mySearchSeq = ++activeGlobalSearchSeq;
+    const searchAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeGlobalSearchAbort = searchAbort;
+
     setCardsLoadingState(`Searching destinations for "${query}"...`);
     try {
         const params = new URLSearchParams({ q: query, autocomplete: 'true', limit: '12' });
@@ -1645,7 +1695,10 @@ async function executeDirectGlobalSearch(overrideQuery, options = {}) {
         if (options.worldwide) {
             params.set('worldwide', 'true');
         }
-        const res = await window.TripUI.apiFetch(`/api/geo/search?${params.toString()}`);
+        const res = await window.TripUI.apiFetch(`/api/geo/search?${params.toString()}`, {
+            signal: searchAbort ? searchAbort.signal : undefined,
+        });
+        if (mySearchSeq !== activeGlobalSearchSeq) return;
         const places = (res.data?.places || []).filter(
             (p) =>
                 window.TripUI?.isValidCoordinate(p.latitude, p.longitude) &&
@@ -1686,11 +1739,16 @@ async function executeDirectGlobalSearch(overrideQuery, options = {}) {
         // Automatically run live attraction discovery for the resolved destination so results appear in one action
         await runDiscoveryForLocation(currentCenter, true, primary, places);
     } catch (err) {
+        if (err?.name === 'AbortError' || mySearchSeq !== activeGlobalSearchSeq) return;
         currentPlaces = [];
         renderPlacesErrorState(
             err.message || 'Unable to fetch destination results right now. Please try again.',
             () => executeDirectGlobalSearch(query, options)
         );
+    } finally {
+        if (activeGlobalSearchAbort === searchAbort) {
+            activeGlobalSearchAbort = null;
+        }
     }
 }
 
@@ -2234,6 +2292,14 @@ async function runDiscoveryForLocation(center, resetOffset = true, leadPlace = n
         setCardsLoadingState(`Discovering ${discoveringLabel} near ${center.placeName || 'selected coordinates'}...`);
     }
 
+    if (resetOffset && activeDiscoverAbort) {
+        activeDiscoverAbort.abort();
+        activeDiscoverAbort = null;
+    }
+    const myDiscoverSeq = ++activeDiscoverSeq;
+    const discoverAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeDiscoverAbort = discoverAbort;
+
     try {
         let queryCategory = 'all';
         if (activeCategory === 'food' || activeCategory === 'lodging') {
@@ -2255,7 +2321,10 @@ async function runDiscoveryForLocation(center, resetOffset = true, leadPlace = n
         if (center.countryCode || center.country) params.set('countryCode', center.countryCode || '');
         if (activeWithinFilter) params.set('q', activeWithinFilter);
 
-        const res = await window.TripUI.apiFetch(`/api/geo/discover?${params.toString()}`);
+        const res = await window.TripUI.apiFetch(`/api/geo/discover?${params.toString()}`, {
+            signal: discoverAbort ? discoverAbort.signal : undefined,
+        });
+        if (myDiscoverSeq !== activeDiscoverSeq) return;
         const data = res.data;
         const incoming = data?.places || [];
 
@@ -2315,6 +2384,7 @@ async function runDiscoveryForLocation(center, resetOffset = true, leadPlace = n
             `Showing ${currentPlaces.length} ${catTitle} within ${activeRadiusKm} km of ${label} (sorted by ${activeSort}).`
         );
     } catch (err) {
+        if (err?.name === 'AbortError' || myDiscoverSeq !== activeDiscoverSeq) return;
         if (resetOffset && Array.isArray(fallbackSearchPlaces) && fallbackSearchPlaces.length > 0) {
             currentPlaces = fallbackSearchPlaces;
             discoveryHasMore = false;
@@ -2328,6 +2398,10 @@ async function runDiscoveryForLocation(center, resetOffset = true, leadPlace = n
             err.message || 'Unable to load discovery places right now.',
             () => runDiscoveryForLocation(center, resetOffset, leadPlace, fallbackSearchPlaces)
         );
+    } finally {
+        if (activeDiscoverAbort === discoverAbort) {
+            activeDiscoverAbort = null;
+        }
     }
 }
 
@@ -2449,28 +2523,23 @@ function renderPlacesCards(places, summaryText) {
         media.title = `Open full details and gallery for ${place.name}`;
         media.addEventListener('click', () => openAttractionDetailModal(place));
 
-        if (place.imageUrl) {
+        if (place.imageUrl && /^https:\/\//i.test(String(place.imageUrl).trim())) {
             media.classList.add('is-loading');
             const img = document.createElement('img');
             img.alt = `${place.name}${place.country ? ', ' + place.country : ''}`;
+            img.width = 800;
+            img.height = 533;
             img.loading = 'lazy';
             img.decoding = 'async';
             img.referrerPolicy = 'no-referrer';
             img.style.opacity = '0';
 
-            let retried = false;
             const markLoaded = () => {
                 media.classList.remove('is-loading');
                 img.style.opacity = '1';
             };
             img.onload = markLoaded;
             img.onerror = () => {
-                if (!retried) {
-                    retried = true;
-                    const sep = place.imageUrl.includes('?') ? '&' : '?';
-                    img.src = `${place.imageUrl}${sep}retry=1`;
-                    return;
-                }
                 media.classList.remove('is-loading');
                 img.remove();
                 const overlay = media.querySelector('.dest-card-overlay');
@@ -3131,14 +3200,16 @@ async function openAttractionDetailModal(place) {
         img.alt = photo.caption || `${place.name} photo ${activeIdx + 1}`;
         img.referrerPolicy = 'no-referrer';
         img.decoding = 'async';
+        const primarySrc = photo.thumbnailUrl || photo.url;
+        const fallbackSrc = photo.url && photo.url !== primarySrc ? photo.url : null;
         img.onerror = () => {
-            if (photo.thumbnailUrl && img.src !== photo.thumbnailUrl) {
-                img.src = photo.thumbnailUrl;
+            if (fallbackSrc && img.src !== fallbackSrc) {
+                img.src = fallbackSrc;
                 return;
             }
             img.replaceWith(window.TripUI.createSafeImageFallbackNode(`${place.name} — photo unavailable`));
         };
-        img.src = photo.url || photo.thumbnailUrl;
+        img.src = primarySrc;
         stage.appendChild(img);
 
         if (galleryPhotos.length > 1) {
@@ -3166,9 +3237,14 @@ async function openAttractionDetailModal(place) {
                 tb.type = 'button';
                 tb.className = `tp-gallery-thumb-btn${idx === activeIdx ? ' active' : ''}`;
                 const tImg = document.createElement('img');
-                tImg.src = p.thumbnailUrl || p.url;
                 tImg.alt = `${place.name} thumbnail ${idx + 1}`;
                 tImg.loading = 'lazy';
+                tImg.decoding = 'async';
+                tImg.referrerPolicy = 'no-referrer';
+                tImg.onerror = () => {
+                    tb.style.display = 'none';
+                };
+                tImg.src = p.thumbnailUrl || p.url;
                 tb.appendChild(tImg);
                 tb.addEventListener('click', () => {
                     activeIdx = idx;
@@ -3343,14 +3419,16 @@ async function openDestinationGallery(place) {
         mainImg.alt = photo.caption || `${place.name} photo ${currentIndex + 1}`;
         mainImg.referrerPolicy = 'no-referrer';
         mainImg.decoding = 'async';
+        const primaryGallerySrc = photo.thumbnailUrl || photo.url;
+        const fallbackGallerySrc = photo.url && photo.url !== primaryGallerySrc ? photo.url : null;
         mainImg.onerror = () => {
-            if (photo.thumbnailUrl && mainImg.src !== photo.thumbnailUrl) {
-                mainImg.src = photo.thumbnailUrl;
+            if (fallbackGallerySrc && mainImg.src !== fallbackGallerySrc) {
+                mainImg.src = fallbackGallerySrc;
                 return;
             }
             mainImg.replaceWith(window.TripUI.createSafeImageFallbackNode(`${place.name} — photo unavailable`));
         };
-        mainImg.src = photo.url || photo.thumbnailUrl;
+        mainImg.src = primaryGallerySrc;
         stage.appendChild(mainImg);
 
         if (photos.length > 1) {
@@ -3417,9 +3495,14 @@ async function openDestinationGallery(place) {
                 tb.type = 'button';
                 tb.className = `tp-gallery-thumb-btn${idx === currentIndex ? ' active' : ''}`;
                 const tImg = document.createElement('img');
-                tImg.src = p.thumbnailUrl || p.url;
                 tImg.alt = `${place.name} thumbnail ${idx + 1}`;
                 tImg.loading = 'lazy';
+                tImg.decoding = 'async';
+                tImg.referrerPolicy = 'no-referrer';
+                tImg.onerror = () => {
+                    tb.style.display = 'none';
+                };
+                tImg.src = p.thumbnailUrl || p.url;
                 tb.appendChild(tImg);
                 tb.addEventListener('click', () => {
                     currentIndex = idx;

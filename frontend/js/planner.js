@@ -10,26 +10,250 @@ let userTripsCache = [];
 let activeTrip = null;
 let activeDays = [];
 let pendingSelectedHotel = null;
+let calculatedDurationDays = null;
+let selectedDestinationCountryCode = '';
+let userOverrodeCurrency = false;
 let isTripSubmitting = false;
 let isDaySubmitting = false;
 let isActivitySubmitting = false;
 let isReorderingDays = false;
 let isAddingSelectedHotel = false;
 
+function formatYmdFromUtcDate(dateObj) {
+    const y = dateObj.getUTCFullYear();
+    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function showTripDatesInlineError(message) {
+    const el = document.getElementById('trip-dates-error');
+    if (!el) return;
+    if (message) {
+        el.textContent = message;
+        el.classList.add('is-visible');
+    } else {
+        el.textContent = '';
+        el.classList.remove('is-visible');
+    }
+}
+
+function pulseElementHighlight(el, className = 'is-updated') {
+    if (!el) return;
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
+    setTimeout(() => el.classList.remove(className), 650);
+}
+
+/**
+ * Phase 1: Automatically calculates inclusive trip duration whenever Start Date or End Date changes.
+ * Uses the same UTC inclusive day count as backend tripService.ts (end - start + 1).
+ */
+function updateCalculatedDuration(options = {}) {
+    const { showRequiredError = false, animate = true, fallbackExistingDays = null } = options;
+    const startInput = document.getElementById('start-date-input');
+    const endInput = document.getElementById('end-date-input');
+    const displayBox = document.getElementById('trip-duration-display');
+    const valEl = document.getElementById('trip-duration-value');
+    const hintEl = document.getElementById('trip-duration-hint');
+
+    const startRaw = startInput?.value?.trim() || '';
+    const endRaw = endInput?.value?.trim() || '';
+
+    if (endInput) {
+        if (startRaw) {
+            endInput.min = startRaw;
+        } else if (typeof endInput.removeAttribute === 'function') {
+            endInput.removeAttribute('min');
+        } else {
+            endInput.min = '';
+        }
+    }
+
+    const result = window.TripUI?.calculateInclusiveTripDays
+        ? window.TripUI.calculateInclusiveTripDays(startRaw, endRaw)
+        : { valid: false, days: null, errorCode: 'MISSING_DATES', error: 'Please select start and end dates.' };
+
+    const previousDays = calculatedDurationDays;
+
+    if (result.valid) {
+        calculatedDurationDays = result.days;
+        showTripDatesInlineError('');
+        if (valEl) valEl.textContent = `${result.days} ${result.days === 1 ? 'day' : 'days'}`;
+        if (hintEl) hintEl.textContent = 'Auto';
+        if (displayBox) {
+            displayBox.classList.remove('has-error');
+            displayBox.classList.add('has-value');
+            if (animate && previousDays !== result.days) {
+                pulseElementHighlight(displayBox, 'is-updated');
+            }
+        }
+        return result;
+    }
+
+    // Handle invalid date range or >30 days immediately on change
+    if (result.errorCode === 'END_BEFORE_START' || result.errorCode === 'EXCEEDS_MAX_DAYS' || result.errorCode === 'INVALID_DATE') {
+        calculatedDurationDays = null;
+        showTripDatesInlineError(result.error);
+        if (valEl) valEl.textContent = 'Invalid dates';
+        if (hintEl) hintEl.textContent = 'Check range';
+        if (displayBox) {
+            displayBox.classList.remove('has-value');
+            displayBox.classList.add('has-error');
+        }
+        return result;
+    }
+
+    // One or both dates are not yet selected
+    if (fallbackExistingDays && !startRaw && !endRaw) {
+        calculatedDurationDays = fallbackExistingDays;
+        showTripDatesInlineError('');
+        if (valEl) valEl.textContent = `${fallbackExistingDays} ${fallbackExistingDays === 1 ? 'day' : 'days'}`;
+        if (hintEl) hintEl.textContent = 'Select dates';
+        if (displayBox) {
+            displayBox.classList.remove('has-error');
+            displayBox.classList.add('has-value');
+        }
+        return { valid: false, days: fallbackExistingDays, errorCode: result.errorCode, error: result.error };
+    }
+
+    calculatedDurationDays = null;
+    if (showRequiredError) {
+        showTripDatesInlineError(result.error);
+        if (displayBox) {
+            displayBox.classList.remove('has-value');
+            displayBox.classList.add('has-error');
+        }
+    } else {
+        showTripDatesInlineError('');
+        if (displayBox) {
+            displayBox.classList.remove('has-value', 'has-error');
+        }
+    }
+    if (valEl) valEl.textContent = startRaw && !endRaw ? 'Pick end date' : !startRaw && endRaw ? 'Pick start date' : 'Select dates';
+    if (hintEl) hintEl.textContent = 'Auto';
+    return result;
+}
+
+/**
+ * Phase 2: Automatically selects ISO 4217 currency from selected destination country
+ * (preferring ISO 3166-1 countryCode over country name) unless the user explicitly overrode currency.
+ */
+function applyAutomaticCountryCurrency(opts = {}) {
+    const { countryCode = '', countryName = '', force = false, animate = true } = opts;
+    if (userOverrodeCurrency && !force) return null;
+
+    const currencyEl = document.getElementById('currency-input');
+    const hintEl = document.getElementById('planner-currency-hint');
+    if (!currencyEl || !window.TripUI?.resolveCurrencyForCountry) return null;
+
+    const effectiveCode = (countryCode || selectedDestinationCountryCode || '').trim();
+    const effectiveName = (countryName || document.getElementById('country-input')?.value || '').trim();
+    const resolved = window.TripUI.resolveCurrencyForCountry({
+        countryCode: effectiveCode,
+        countryName: effectiveName,
+    });
+
+    if (!resolved) {
+        if (hintEl && !userOverrodeCurrency) {
+            hintEl.textContent = '';
+            hintEl.classList.remove('is-auto');
+        }
+        return null;
+    }
+
+    if (resolved.countryCode) {
+        selectedDestinationCountryCode = resolved.countryCode;
+    }
+
+    const previousCurrency = currencyEl.value;
+    window.TripUI.ensureCurrencyOption(currencyEl, resolved.code);
+    currencyEl.value = resolved.code;
+
+    const actCurrLabel = document.getElementById('act-currency-label');
+    if (actCurrLabel) actCurrLabel.textContent = resolved.shortLabel || resolved.code;
+
+    if (hintEl) {
+        hintEl.textContent = `Auto-selected: ${resolved.symbol} ${resolved.name} (${resolved.code})`;
+        hintEl.classList.add('is-auto');
+    }
+
+    if (animate && previousCurrency !== resolved.code) {
+        pulseElementHighlight(currencyEl, 'currency-auto-updated');
+    }
+
+    return resolved;
+}
+
+function initPlannerDateAndCurrencyListeners() {
+    const startInput = document.getElementById('start-date-input');
+    const endInput = document.getElementById('end-date-input');
+    const countryInput = document.getElementById('country-input');
+    const currencyInput = document.getElementById('currency-input');
+
+    const onDateChange = () => updateCalculatedDuration({ showRequiredError: false, animate: true });
+    if (startInput) {
+        startInput.addEventListener('change', onDateChange);
+        startInput.addEventListener('input', onDateChange);
+    }
+    if (endInput) {
+        endInput.addEventListener('change', onDateChange);
+        endInput.addEventListener('input', onDateChange);
+    }
+
+    if (countryInput) {
+        const debouncedCountryCurrency =
+            typeof window.TripUI?.debounce === 'function'
+                ? window.TripUI.debounce(() => {
+                      selectedDestinationCountryCode = '';
+                      applyAutomaticCountryCurrency({ countryName: countryInput.value, animate: true });
+                  }, 220)
+                : () => {
+                      selectedDestinationCountryCode = '';
+                      applyAutomaticCountryCurrency({ countryName: countryInput.value, animate: true });
+                  };
+
+        countryInput.addEventListener('input', debouncedCountryCurrency);
+        countryInput.addEventListener('change', () => {
+            selectedDestinationCountryCode = '';
+            applyAutomaticCountryCurrency({ countryName: countryInput.value, animate: true });
+        });
+    }
+
+    if (currencyInput) {
+        currencyInput.addEventListener('change', () => {
+            userOverrodeCurrency = true;
+            const meta = window.TripUI?.getCurrencyMeta?.(currencyInput.value);
+            const hintEl = document.getElementById('planner-currency-hint');
+            if (hintEl && meta) {
+                hintEl.textContent = `Manual selection: ${meta.symbol} ${meta.name} (${meta.code})`;
+                hintEl.classList.remove('is-auto');
+            }
+            const actCurrLabel = document.getElementById('act-currency-label');
+            if (actCurrLabel) actCurrLabel.textContent = meta?.shortLabel || currencyInput.value;
+        });
+    }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     await initializePlannerWorkspace();
 });
 
 async function initializePlannerWorkspace() {
-    if (window.TripUI) {
-        plannerUser = await window.TripUI.syncNavbarSession();
-    }
+    // Start session check in parallel while immediately initializing form, URL prefill, duration, and currency
+    const authPromise = window.TripUI
+        ? window.TripUI.syncNavbarSession().catch(() => null)
+        : Promise.resolve(null);
 
     initPlannerGlobalSearch();
     initActivityGeoLookup();
+    initPlannerDateAndCurrencyListeners();
 
     const urlParams = new URLSearchParams(window.location.search);
     const destQuery = urlParams.get('dest') || urlParams.get('query');
+    const urlCountry = urlParams.get('country') || '';
+    const urlCountryCode = urlParams.get('countryCode') || '';
     const tripIdQuery = urlParams.get('tripId');
     const modeQuery = urlParams.get('mode');
     const daysQuery = parseInt(urlParams.get('days') || '', 10);
@@ -37,19 +261,36 @@ async function initializePlannerWorkspace() {
 
     pendingSelectedHotel = parseSelectedHotelFromUrl(urlParams);
 
+    const storedSelected = window.TripUI?.getSelectedDestination?.();
+    if (urlCountryCode) {
+        selectedDestinationCountryCode = urlCountryCode.toUpperCase();
+    } else if (storedSelected?.countryCode && destQuery && storedSelected.name && destQuery.toLowerCase().includes(storedSelected.name.toLowerCase())) {
+        selectedDestinationCountryCode = storedSelected.countryCode.toUpperCase();
+    }
+
     const basketStops = window.TripUI ? window.TripUI.getTripBasket() : [];
     if (modeQuery === 'basket' && basketStops.length > 0) {
         applyStopsToTripForm(basketStops);
     } else if (destQuery) {
-        prefillDestinationFields(destQuery);
+        prefillDestinationFields(destQuery, urlCountry, selectedDestinationCountryCode);
     } else if (pendingSelectedHotel?.address) {
-        prefillDestinationFields(pendingSelectedHotel.address);
+        prefillDestinationFields(pendingSelectedHotel.address, urlCountry, selectedDestinationCountryCode);
     }
 
+    // If a days query was passed, pre-populate a concrete Start/End date range so duration calculates automatically
     if (Number.isFinite(daysQuery) && daysQuery >= 1 && daysQuery <= 30) {
-        const daysEl = document.getElementById('days-input');
-        if (daysEl) daysEl.value = String(daysQuery);
+        const startEl = document.getElementById('start-date-input');
+        const endEl = document.getElementById('end-date-input');
+        if (startEl && endEl && !startEl.value && !endEl.value) {
+            const now = new Date();
+            const startUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+            const endUtc = new Date(startUtc.getTime() + (daysQuery - 1) * 24 * 60 * 60 * 1000);
+            startEl.value = formatYmdFromUtcDate(startUtc);
+            endEl.value = formatYmdFromUtcDate(endUtc);
+        }
     }
+    updateCalculatedDuration({ showRequiredError: false, animate: false });
+
     if (Number.isFinite(travellersQuery) && travellersQuery >= 1 && travellersQuery <= 50) {
         const travEl = document.getElementById('travellers-input');
         if (travEl) travEl.value = String(travellersQuery);
@@ -63,6 +304,8 @@ async function initializePlannerWorkspace() {
         authLoginLink.href = `login.html?redirect=${encodeURIComponent(`planner.html${window.location.search}`)}`;
     }
 
+    plannerUser = await authPromise;
+
     if (!plannerUser) {
         if (authBanner) authBanner.style.display = 'block';
         renderSelectedHotelPanel();
@@ -71,8 +314,15 @@ async function initializePlannerWorkspace() {
 
     if (authBanner) authBanner.style.display = 'none';
 
+    // Apply user's preferred currency only if destination country did not already auto-detect a currency
     const currencyEl = document.getElementById('currency-input');
-    if (currencyEl && plannerUser.profile?.preferredCurrency) {
+    const autoDetectedOnLoad = applyAutomaticCountryCurrency({
+        countryCode: selectedDestinationCountryCode,
+        countryName: document.getElementById('country-input')?.value || urlCountry,
+        animate: false,
+    });
+    if (!autoDetectedOnLoad && currencyEl && plannerUser.profile?.preferredCurrency) {
+        window.TripUI?.ensureCurrencyOption?.(currencyEl, plannerUser.profile.preferredCurrency);
         currencyEl.value = plannerUser.profile.preferredCurrency;
     }
 
@@ -81,7 +331,7 @@ async function initializePlannerWorkspace() {
     renderSelectedHotelPanel();
 }
 
-function prefillDestinationFields(rawDest) {
+function prefillDestinationFields(rawDest, explicitCountry = '', explicitCountryCode = '') {
     const destInput = document.getElementById('dest-input');
     const countryInput = document.getElementById('country-input');
     const nameInput = document.getElementById('trip-name-input');
@@ -90,14 +340,25 @@ function prefillDestinationFields(rawDest) {
     const parts = rawDest.split(',').map((s) => s.trim()).filter(Boolean);
     if (parts.length >= 2) {
         destInput.value = parts[0];
-        if (countryInput && !countryInput.value) countryInput.value = parts.slice(1).join(', ');
+        if (countryInput && !countryInput.value) {
+            countryInput.value = explicitCountry || parts[parts.length - 1];
+        }
     } else {
         destInput.value = rawDest.trim();
+        if (countryInput && !countryInput.value && explicitCountry) {
+            countryInput.value = explicitCountry;
+        }
     }
 
     if (nameInput && !nameInput.value) {
         nameInput.value = `Trip to ${destInput.value}`;
     }
+
+    applyAutomaticCountryCurrency({
+        countryCode: explicitCountryCode,
+        countryName: countryInput?.value || explicitCountry || rawDest,
+        animate: false,
+    });
 }
 
 function getInterestStorageKey(tripId) {
@@ -226,16 +487,36 @@ function startNewTripMode(preservePrefill = false) {
         document.getElementById('trip-name-input').value = '';
         document.getElementById('dest-input').value = '';
         document.getElementById('country-input').value = '';
-        document.getElementById('days-input').value = '3';
         document.getElementById('travellers-input').value = '1';
+        selectedDestinationCountryCode = '';
     }
+    userOverrodeCurrency = false;
     document.getElementById('start-date-input').value = '';
     document.getElementById('end-date-input').value = '';
     document.getElementById('budget-input').value = 'moderate';
     document.getElementById('type-input').value = 'Solo';
     document.getElementById('estimated-budget-input').value = '1500';
-    document.getElementById('currency-input').value = plannerUser?.profile?.preferredCurrency || 'USD';
     document.getElementById('status-input').value = 'ACTIVE';
+
+    const currencyEl = document.getElementById('currency-input');
+    const autoCurr = applyAutomaticCountryCurrency({
+        countryCode: selectedDestinationCountryCode,
+        countryName: document.getElementById('country-input')?.value || '',
+        force: true,
+        animate: false,
+    });
+    if (!autoCurr && currencyEl) {
+        const fallbackCurr = plannerUser?.profile?.preferredCurrency || 'USD';
+        window.TripUI?.ensureCurrencyOption?.(currencyEl, fallbackCurr);
+        currencyEl.value = fallbackCurr;
+        const hintEl = document.getElementById('planner-currency-hint');
+        if (hintEl) {
+            hintEl.textContent = '';
+            hintEl.classList.remove('is-auto');
+        }
+    }
+
+    updateCalculatedDuration({ showRequiredError: false, animate: false });
 
     document.getElementById('active-trip-workspace').style.display = 'none';
     document.getElementById('canvas-placeholder').style.display = 'block';
@@ -295,16 +576,36 @@ function populateTripForm(trip) {
     document.getElementById('country-input').value = trip.country || '';
     document.getElementById('start-date-input').value = window.TripUI.toDateInputValue(trip.startDate);
     document.getElementById('end-date-input').value = window.TripUI.toDateInputValue(trip.endDate);
-    document.getElementById('days-input').value = String(trip.numberOfDays || 3);
     document.getElementById('travellers-input').value = String(trip.numberOfTravellers || 1);
     document.getElementById('budget-input').value = trip.budgetTier || 'moderate';
     document.getElementById('type-input').value = trip.travelType || 'Solo';
     document.getElementById('estimated-budget-input').value = String(trip.estimatedBudget ?? 0);
-    document.getElementById('currency-input').value = trip.currency || 'USD';
+
+    // Preserve saved trip currency verbatim when reopening/editing an existing trip
+    const savedCurrency = (trip.currency || 'USD').toUpperCase();
+    const currencyEl = document.getElementById('currency-input');
+    if (currencyEl) {
+        window.TripUI?.ensureCurrencyOption?.(currencyEl, savedCurrency);
+        currencyEl.value = savedCurrency;
+    }
+    userOverrodeCurrency = true;
+    const savedCurrMeta = window.TripUI?.getCurrencyMeta?.(savedCurrency);
+    const hintEl = document.getElementById('planner-currency-hint');
+    if (hintEl && savedCurrMeta) {
+        hintEl.textContent = `Saved trip currency: ${savedCurrMeta.symbol} ${savedCurrMeta.name} (${savedCurrMeta.code})`;
+        hintEl.classList.remove('is-auto');
+    }
+
     document.getElementById('status-input').value = trip.status || 'ACTIVE';
 
+    updateCalculatedDuration({
+        showRequiredError: false,
+        animate: false,
+        fallbackExistingDays: trip.numberOfDays || 3,
+    });
+
     const actCurrLabel = document.getElementById('act-currency-label');
-    if (actCurrLabel) actCurrLabel.textContent = trip.currency || 'USD';
+    if (actCurrLabel) actCurrLabel.textContent = savedCurrMeta?.shortLabel || savedCurrency;
     restoreInterestsForTrip(trip.id);
 }
 
@@ -322,9 +623,8 @@ async function generateItinerary(event) {
     const tripName = document.getElementById('trip-name-input').value.trim();
     const destination = document.getElementById('dest-input').value.trim();
     const country = document.getElementById('country-input').value.trim();
-    const startDateRaw = document.getElementById('start-date-input').value;
-    const endDateRaw = document.getElementById('end-date-input').value;
-    const numberOfDays = parseInt(document.getElementById('days-input').value, 10);
+    const startDateRaw = document.getElementById('start-date-input').value.trim();
+    const endDateRaw = document.getElementById('end-date-input').value.trim();
     const numberOfTravellers = parseInt(document.getElementById('travellers-input').value, 10);
     const budgetTier = document.getElementById('budget-input').value;
     const travelType = document.getElementById('type-input').value;
@@ -337,8 +637,14 @@ async function generateItinerary(event) {
         return;
     }
 
-    if (startDateRaw && endDateRaw && endDateRaw < startDateRaw) {
-        window.TripUI.showBanner('planner-feedback-banner', 'End date cannot be earlier than start date.', 'error');
+    const durationCheck = updateCalculatedDuration({ showRequiredError: true, animate: false });
+    if (!durationCheck.valid) {
+        window.TripUI.showBanner('planner-feedback-banner', durationCheck.error || 'Please select valid start and end dates.', 'error');
+        if (durationCheck.errorCode === 'MISSING_START_DATE' || durationCheck.errorCode === 'MISSING_DATES') {
+            document.getElementById('start-date-input')?.focus();
+        } else {
+            document.getElementById('end-date-input')?.focus();
+        }
         return;
     }
 
@@ -346,9 +652,9 @@ async function generateItinerary(event) {
         tripName,
         destination,
         country,
-        startDate: startDateRaw ? new Date(`${startDateRaw}T00:00:00.000Z`).toISOString() : null,
-        endDate: endDateRaw ? new Date(`${endDateRaw}T00:00:00.000Z`).toISOString() : null,
-        numberOfDays: Number.isFinite(numberOfDays) ? numberOfDays : 3,
+        startDate: new Date(`${startDateRaw}T00:00:00.000Z`).toISOString(),
+        endDate: new Date(`${endDateRaw}T00:00:00.000Z`).toISOString(),
+        numberOfDays: durationCheck.days,
         numberOfTravellers: Number.isFinite(numberOfTravellers) ? numberOfTravellers : 1,
         travelType,
         budgetTier,
@@ -1294,10 +1600,10 @@ function applyStopsToTripForm(stops) {
     const destInput = document.getElementById('dest-input');
     const countryInput = document.getElementById('country-input');
     const nameInput = document.getElementById('trip-name-input');
-    const daysInput = document.getElementById('days-input');
 
     const destRoute = stops.map((s) => s.city || s.name).filter(Boolean);
     const uniqueCountries = Array.from(new Set(stops.map((s) => s.country).filter(Boolean)));
+    const firstCountryCode = stops.find((s) => s.countryCode)?.countryCode || '';
 
     if (!activeTrip && destInput) {
         destInput.value = destRoute.join(' → ').slice(0, 150);
@@ -1308,8 +1614,13 @@ function applyStopsToTripForm(stops) {
     if (!activeTrip && nameInput && !nameInput.value) {
         nameInput.value = `${destRoute.slice(0, 3).join(' & ')} Journey`.slice(0, 150);
     }
-    if (!activeTrip && daysInput && stops.length > parseInt(daysInput.value || '3', 10)) {
-        daysInput.value = String(Math.min(30, stops.length));
+    if (!activeTrip) {
+        if (firstCountryCode) selectedDestinationCountryCode = firstCountryCode.toUpperCase();
+        applyAutomaticCountryCurrency({
+            countryCode: firstCountryCode,
+            countryName: uniqueCountries[0] || '',
+            animate: true,
+        });
     }
 }
 

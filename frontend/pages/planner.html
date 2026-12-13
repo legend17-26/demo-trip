@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Trip &amp; Itinerary Studio — TripPlanner</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
     <link rel="stylesheet" href="css/style.css">
     <style>
         .planner-page-shell {
@@ -144,6 +147,80 @@
         .btn-generate:disabled {
             opacity: 0.65;
             cursor: not-allowed;
+        }
+
+        .duration-readonly-box {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            min-height: 41px;
+            padding: 0.55rem 0.8rem;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--bg-light);
+            color: var(--tp-navy);
+            transition: background-color 0.28s ease, border-color 0.28s ease, box-shadow 0.28s ease, transform 0.2s ease;
+        }
+
+        .duration-readonly-box.has-value {
+            background: var(--primary-tint);
+            border-color: #bfdbfe;
+        }
+
+        .duration-readonly-box.has-error {
+            background: #fef2f2;
+            border-color: #fca5a5;
+            color: #b91c1c;
+        }
+
+        .duration-readonly-box.is-updated,
+        .currency-auto-updated {
+            box-shadow: 0 0 0 3px rgba(255, 122, 26, 0.22);
+            border-color: var(--accent) !important;
+        }
+
+        .duration-readonly-value {
+            font-weight: 700;
+            font-size: 0.92rem;
+            white-space: nowrap;
+        }
+
+        .duration-readonly-hint {
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: var(--text-light);
+            white-space: nowrap;
+        }
+
+        .field-inline-error {
+            display: none;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #b91c1c;
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            border-radius: 8px;
+            padding: 0.45rem 0.65rem;
+            margin: -0.35rem 0 0.85rem;
+        }
+
+        .field-inline-error.is-visible {
+            display: block;
+        }
+
+        .currency-auto-hint {
+            display: block;
+            font-size: 0.74rem;
+            color: var(--text-light);
+            margin-top: 0.28rem;
+            min-height: 1rem;
+            transition: color 0.25s ease;
+        }
+
+        .currency-auto-hint.is-auto {
+            color: var(--secondary-hover);
+            font-weight: 600;
         }
 
         /* Heroic Trip Overview Card */
@@ -599,7 +676,7 @@
                     <div id="multi-dest-stops-list"></div>
                 </div>
 
-                <form id="itineraryForm" onsubmit="generateItinerary(event)">
+                <form id="itineraryForm" onsubmit="generateItinerary(event)" novalidate>
                     <div class="form-group">
                         <label for="trip-name-input">Trip Name</label>
                         <input type="text" id="trip-name-input" class="form-control" placeholder="e.g., Kyoto Autumn Escape" maxlength="150" required>
@@ -612,25 +689,29 @@
                         </div>
                         <div class="form-group">
                             <label for="country-input">Country</label>
-                            <input type="text" id="country-input" class="form-control" placeholder="e.g., Japan" maxlength="100" required>
+                            <input type="text" id="country-input" class="form-control" placeholder="e.g., India, Japan" maxlength="100" required>
                         </div>
                     </div>
 
                     <div class="form-row-2">
                         <div class="form-group">
                             <label for="start-date-input">Start Date</label>
-                            <input type="date" id="start-date-input" class="form-control">
+                            <input type="date" id="start-date-input" class="form-control" required>
                         </div>
                         <div class="form-group">
                             <label for="end-date-input">End Date</label>
-                            <input type="date" id="end-date-input" class="form-control">
+                            <input type="date" id="end-date-input" class="form-control" required>
                         </div>
                     </div>
+                    <div id="trip-dates-error" class="field-inline-error" role="alert" aria-live="polite"></div>
 
                     <div class="form-row-2">
                         <div class="form-group">
-                            <label for="days-input">Duration (Days)</label>
-                            <input type="number" id="days-input" class="form-control" min="1" max="30" value="3" required>
+                            <label for="trip-duration-display">Duration</label>
+                            <div id="trip-duration-display" class="duration-readonly-box" role="status" aria-live="polite" aria-label="Automatically calculated trip duration">
+                                <span id="trip-duration-value" class="duration-readonly-value">Select dates</span>
+                                <span id="trip-duration-hint" class="duration-readonly-hint">Auto</span>
+                            </div>
                         </div>
                         <div class="form-group">
                             <label for="travellers-input">Travellers</label>
@@ -665,17 +746,25 @@
                         </div>
                         <div class="form-group">
                             <label for="currency-input">Currency</label>
-                            <select id="currency-input" class="form-control">
-                                <option value="USD" selected>USD</option>
-                                <option value="EUR">EUR</option>
-                                <option value="GBP">GBP</option>
-                                <option value="INR">INR</option>
-                                <option value="JPY">JPY</option>
-                                <option value="CHF">CHF</option>
-                                <option value="AUD">AUD</option>
-                                <option value="CAD">CAD</option>
-                                <option value="AED">AED</option>
+                            <select id="currency-input" class="form-control" aria-describedby="planner-currency-hint">
+                                <option value="USD" selected>$ USD — US Dollar</option>
+                                <option value="INR">₹ INR — Indian Rupee</option>
+                                <option value="EUR">€ EUR — Euro</option>
+                                <option value="GBP">£ GBP — British Pound</option>
+                                <option value="JPY">¥ JPY — Japanese Yen</option>
+                                <option value="AED">AED — UAE Dirham</option>
+                                <option value="SGD">S$ SGD — Singapore Dollar</option>
+                                <option value="CAD">C$ CAD — Canadian Dollar</option>
+                                <option value="AUD">A$ AUD — Australian Dollar</option>
+                                <option value="CHF">CHF — Swiss Franc</option>
+                                <option value="THB">฿ THB — Thai Baht</option>
+                                <option value="IDR">Rp IDR — Indonesian Rupiah</option>
+                                <option value="MYR">RM MYR — Malaysian Ringgit</option>
+                                <option value="KRW">₩ KRW — South Korean Won</option>
+                                <option value="NZD">NZ$ NZD — New Zealand Dollar</option>
+                                <option value="ZAR">R ZAR — South African Rand</option>
                             </select>
+                            <span id="planner-currency-hint" class="currency-auto-hint" aria-live="polite"></span>
                         </div>
                     </div>
 

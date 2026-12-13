@@ -20,35 +20,53 @@ export class TripServiceError extends Error {
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MAX_TRIP_DAYS = 30;
+
+/**
+ * Calculates inclusive trip duration in calendar days using UTC date boundaries
+ * (e.g. Dec 10 -> Dec 10 = 1 day, Dec 10 -> Dec 11 = 2 days, Dec 10 -> Dec 16 = 7 days).
+ * Preserves the project's existing inclusive TripDays convention (Day 1..Day N).
+ */
+export function calculateInclusiveTripDays(startDate: Date, endDate: Date): number {
+  const startUtc = Date.UTC(
+    startDate.getUTCFullYear(),
+    startDate.getUTCMonth(),
+    startDate.getUTCDate()
+  );
+  const endUtc = Date.UTC(
+    endDate.getUTCFullYear(),
+    endDate.getUTCMonth(),
+    endDate.getUTCDate()
+  );
+  if (endUtc < startUtc) {
+    throw new TripServiceError(
+      "End date cannot be earlier than start date",
+      "INVALID_DATE_RANGE",
+      422
+    );
+  }
+  const diffDays = Math.floor((endUtc - startUtc) / MS_PER_DAY) + 1;
+  if (diffDays > MAX_TRIP_DAYS) {
+    throw new TripServiceError(
+      `Trip duration derived from start and end dates cannot exceed ${MAX_TRIP_DAYS} days`,
+      "INVALID_DURATION",
+      422
+    );
+  }
+  return Math.max(1, diffDays);
+}
 
 function computeInitialDaysCount(
   startDate?: Date | null,
   endDate?: Date | null,
   explicitDays?: number
 ): number {
+  // When both dates are provided, always derive duration automatically from the dates
+  if (startDate && endDate) {
+    return calculateInclusiveTripDays(startDate, endDate);
+  }
   if (explicitDays !== undefined) {
     return explicitDays;
-  }
-  if (startDate && endDate) {
-    const startUtc = Date.UTC(
-      startDate.getUTCFullYear(),
-      startDate.getUTCMonth(),
-      startDate.getUTCDate()
-    );
-    const endUtc = Date.UTC(
-      endDate.getUTCFullYear(),
-      endDate.getUTCMonth(),
-      endDate.getUTCDate()
-    );
-    const diffDays = Math.floor((endUtc - startUtc) / MS_PER_DAY) + 1;
-    if (diffDays > 30) {
-      throw new TripServiceError(
-        "Trip duration derived from start and end dates cannot exceed 30 days",
-        "INVALID_DURATION",
-        422
-      );
-    }
-    return Math.max(1, diffDays);
   }
   return 3;
 }
@@ -247,13 +265,20 @@ export async function updateTripForUser(
       );
     }
 
+    const datesChanged =
+      input.startDate !== undefined || input.endDate !== undefined;
+    let resolvedNumberOfDays = input.numberOfDays;
+    if (effectiveStart && effectiveEnd && (datesChanged || input.numberOfDays === undefined)) {
+      resolvedNumberOfDays = calculateInclusiveTripDays(effectiveStart, effectiveEnd);
+    }
+
     const updateData: Prisma.TripsUpdateInput = {};
     if (input.tripName !== undefined) updateData.tripName = input.tripName;
     if (input.destination !== undefined) updateData.destination = input.destination;
     if (input.country !== undefined) updateData.country = input.country;
     if (input.startDate !== undefined) updateData.startDate = input.startDate;
     if (input.endDate !== undefined) updateData.endDate = input.endDate;
-    if (input.numberOfDays !== undefined) updateData.numberOfDays = input.numberOfDays;
+    if (resolvedNumberOfDays !== undefined) updateData.numberOfDays = resolvedNumberOfDays;
     if (input.numberOfTravellers !== undefined)
       updateData.numberOfTravellers = input.numberOfTravellers;
     if (input.travelType !== undefined) updateData.travelType = input.travelType;
@@ -269,11 +294,11 @@ export async function updateTripForUser(
     });
 
     // If numberOfDays increased, add missing TripDays safely without deleting existing days
-    if (input.numberOfDays !== undefined) {
+    if (resolvedNumberOfDays !== undefined) {
       const currentMaxDay = existing.tripDays[0]?.dayNumber ?? 0;
-      if (input.numberOfDays > currentMaxDay) {
+      if (resolvedNumberOfDays > currentMaxDay) {
         const extraDays = [];
-        for (let d = currentMaxDay + 1; d <= input.numberOfDays; d++) {
+        for (let d = currentMaxDay + 1; d <= resolvedNumberOfDays; d++) {
           extraDays.push({
             tripId,
             dayNumber: d,

@@ -21,7 +21,9 @@ export async function GET(req: NextRequest) {
       limit: parsed.limit,
     });
 
-    return jsonSuccess(result);
+    return jsonSuccess(result, 200, {
+      "Cache-Control": "public, max-age=600, s-maxage=1800, stale-while-revalidate=3600",
+    });
   } catch (err) {
     return handleApiError(err);
   }

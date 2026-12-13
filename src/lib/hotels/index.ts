@@ -4,7 +4,11 @@ import { searchGlobalPlacesAutocomplete } from "@/lib/geo";
 import { getCitiesForHierarchy, getCountryByCode } from "@/lib/geo/countryDirectory";
 import { resolveDestinationImages } from "@/lib/images";
 import { verifyHotelImageAssociation } from "@/lib/hotels/imageValidation";
-import { OverpassError, queryOverpassHotels } from "@/lib/hotels/overpassProvider";
+import {
+  filterHotelsStrictlyWithinRadius,
+  OverpassError,
+  queryOverpassHotels,
+} from "@/lib/hotels/overpassProvider";
 import {
   AccommodationCategoryFilter,
   HotelDiscoveryOptions,
@@ -17,7 +21,7 @@ import {
 const HOTEL_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes for valid Overpass results
 const HOTEL_STALE_FALLBACK_TTL_MS = 60 * 60 * 1000; // 60 minutes stale fallback during Overpass outages
 const HOTEL_EMPTY_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes for empty results
-const HOTEL_IMAGE_ENRICH_BUDGET_MS = 4500; // Never let slow image lookups stall hotel discovery
+const HOTEL_IMAGE_ENRICH_BUDGET_MS = 2500; // Never let slow image lookups stall hotel discovery
 const MAX_CONCURRENT_OVERPASS = 2;
 
 const hotelDiscoveryCache = new GeoTtlCache<HotelDiscoveryResult>(250, HOTEL_CACHE_TTL_MS);
@@ -280,20 +284,33 @@ export async function discoverHotelsWithOverpass(
     options.searchMode || detectHotelSearchMode(searchQuery, null);
 
   const cacheKey = [
-    "hotels:osm:v2",
+    "hotels:osm:v3",
     category,
     radiusKm.toFixed(1),
-    options.latitude.toFixed(3),
-    options.longitude.toFixed(3),
+    options.latitude.toFixed(4),
+    options.longitude.toFixed(4),
     String(limit),
     enrichImages ? "img1" : "img0",
     initialSearchMode,
     normalizeNameForMatch(searchQuery || "").slice(0, 40),
   ].join(":");
 
+  const centerRef = { latitude: options.latitude, longitude: options.longitude };
+
   const cachedHit = hotelDiscoveryCache.get(cacheKey);
   if (cachedHit) {
-    return { ...cachedHit, cached: true };
+    const strictCached = filterHotelsStrictlyWithinRadius(
+      cachedHit.hotels,
+      centerRef,
+      radiusKm,
+      category
+    ).slice(0, limit);
+    return {
+      ...cachedHit,
+      hotels: strictCached,
+      total: strictCached.length,
+      cached: true,
+    };
   }
 
   const ongoing = inFlightHotelQueries.get(cacheKey);
@@ -311,16 +328,33 @@ export async function discoverHotelsWithOverpass(
         radiusKm,
         category,
         limit,
+        searchQuery: initialSearchMode === "hotel_name" ? searchQuery || undefined : undefined,
       });
     } catch (overpassErr) {
       const staleFallback = staleHotelFallbackCache.get(cacheKey);
       if (staleFallback && staleFallback.hotels.length > 0) {
-        return { ...staleFallback, cached: true };
+        const strictStale = filterHotelsStrictlyWithinRadius(
+          staleFallback.hotels,
+          centerRef,
+          radiusKm,
+          category
+        ).slice(0, limit);
+        if (strictStale.length > 0) {
+          return {
+            ...staleFallback,
+            hotels: strictStale,
+            total: strictStale.length,
+            cached: true,
+          };
+        }
       }
       throw overpassErr;
     } finally {
       releaseOverpassSlot();
     }
+
+    // Strict post-normalization Haversine radius gate (no hotel > radiusKm or with invalid/(0,0) coords can ever pass)
+    hotels = filterHotelsStrictlyWithinRadius(hotels, centerRef, radiusKm, category).slice(0, limit);
 
     // Score hotel-name matches so specific hotel queries rank matched property first
     let exactNameMatchFound = false;
@@ -354,7 +388,7 @@ export async function discoverHotelsWithOverpass(
             countryName: options.countryName,
             countryCode: options.countryCode,
           },
-          6
+          4
         ),
         new Promise<NormalizedHotel[]>((resolve) =>
           setTimeout(() => resolve(hotels), HOTEL_IMAGE_ENRICH_BUDGET_MS)
@@ -402,4 +436,4 @@ export async function discoverHotelsWithOverpass(
   }
 }
 
-export { OverpassError };
+export { OverpassError, filterHotelsStrictlyWithinRadius };

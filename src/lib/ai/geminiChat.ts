@@ -173,6 +173,16 @@ export function buildContextualLinks(message: string): ChatActionLink[] {
   return links;
 }
 
+export interface GeminiRawResponseLike {
+  text?: string | null;
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string | null }>;
+    };
+    finishReason?: string;
+  }>;
+}
+
 export interface GeminiClientLike {
   models: {
     generateContent: (params: {
@@ -183,8 +193,34 @@ export interface GeminiClientLike {
         temperature?: number;
         maxOutputTokens?: number;
       };
-    }) => Promise<{ text?: string | null }>;
+    }) => Promise<GeminiRawResponseLike>;
   };
+}
+
+/**
+ * Safely extracts text from a @google/genai response, handling both the `.text`
+ * convenience getter and raw `candidates[0].content.parts` structures.
+ */
+export function extractGeminiReplyText(result: GeminiRawResponseLike | null | undefined): string {
+  if (!result || typeof result !== "object") return "";
+  try {
+    if (typeof result.text === "string" && result.text.trim().length > 0) {
+      return result.text.trim();
+    }
+  } catch {
+    // Some SDK versions throw on `.text` getter when safety filters block output
+  }
+
+  const parts = result.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) {
+    const joined = parts
+      .map((part) => (typeof part?.text === "string" ? part.text : ""))
+      .join("")
+      .trim();
+    if (joined) return joined;
+  }
+
+  return "";
 }
 
 export interface GenerateTravelChatDeps {
@@ -264,7 +300,7 @@ function classifyGeminiProviderError(err: unknown): GeminiChatError {
  * Runs exclusively on the server and reads credentials only from process.env.GEMINI_API_KEY.
  */
 export async function generateTravelChatReply(
-  input: { message: string; history?: ChatHistoryItem[] },
+  input: { message: string; history?: ChatHistoryItem[]; travelContext?: string | null },
   deps: GenerateTravelChatDeps = {}
 ): Promise<GeminiChatReply> {
   const env = deps.env ?? process.env;
@@ -282,6 +318,11 @@ export async function generateTravelChatReply(
   const model = resolveGeminiModel(env);
   const contents = buildGeminiContents(input.message, input.history || []);
   const timeoutMs = deps.timeoutMs ?? GEMINI_TIMEOUT_MS;
+  const cleanTravelContext =
+    typeof input.travelContext === "string" ? input.travelContext.trim().slice(0, 400) : "";
+  const systemInstruction = cleanTravelContext
+    ? `${TRIPPLANNER_SYSTEM_INSTRUCTION}\n\nCurrent TripPlanner user context (use only when relevant to the user's question): ${cleanTravelContext}`
+    : TRIPPLANNER_SYSTEM_INSTRUCTION;
 
   const client: GeminiClientLike = deps.clientFactory
     ? deps.clientFactory(apiKey)
@@ -294,9 +335,9 @@ export async function generateTravelChatReply(
       model,
       contents,
       config: {
-        systemInstruction: TRIPPLANNER_SYSTEM_INSTRUCTION,
+        systemInstruction,
         temperature: 0.7,
-        maxOutputTokens: 700,
+        maxOutputTokens: 900,
       },
     });
 
@@ -314,7 +355,7 @@ export async function generateTravelChatReply(
     });
 
     const result = await Promise.race([responsePromise, timeoutPromise]);
-    const replyText = typeof result?.text === "string" ? result.text.trim() : "";
+    const replyText = extractGeminiReplyText(result);
 
     if (!replyText) {
       throw new GeminiChatError(

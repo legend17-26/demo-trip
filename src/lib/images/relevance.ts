@@ -1,9 +1,71 @@
-import { DestinationImageQuery, DestinationPhoto } from "@/lib/images/types";
+import {
+  DestinationImageQuery,
+  DestinationPhoto,
+  ImageMatchQuality,
+} from "@/lib/images/types";
 
 const DISALLOWED_FILENAME_REGEX =
-  /(?:^|[\s_/:-])(flag|flags|coat[_ -]of[_ -]arms|locator|location[_ -]map|district[_ -]map|map[_ -]of|blank[_ -]map|outline[_ -]map|relief[_ -]map|administrative[_ -]map|emblem|seal[_ -]of|logo|icon|symbol|diagram|chart|graph|signature|autograph|coa\.|wappen|blason|escudo)/i;
+  /(?:^|[\s_/:-])(flag|flags|coat[_ -]of[_ -]arms|locator|location[_ -]map|district[_ -]map|map[_ -]of|blank[_ -]map|outline[_ -]map|relief[_ -]map|administrative[_ -]map|route[_ -]map|plan[_ -]de[_ -]|montage|collage|emblem|seal[_ -]of|logo|icon|symbol|diagram|chart|graph|signature|autograph|coa\.|wappen|blason|escudo)|(?:montage|collage|locatormap|routemap|coatofarms)\.(?:jpe?g|png|webp|gif)/i;
+
+const DISALLOWED_CONTENT_TITLE_REGEX =
+  /\b(nsfw|porn|nude|naked|sexy|bitch|fuck|shit|xxx|hentai|erotic)\b/i;
+
+export const DISALLOWED_TRAVEL_SUBJECT_REGEX =
+  /\b(fc|football\s+club|cricket\s+team|hockey\s+team|basketball\s+team|vs\.?|versus|open\s+training|training\s+session|players\s+(?:await|gather|celebrate)|goalkeeper|kickoff|premier\s+league|super\s+league|famine|starvation|riot|protest|demonstration|massacre|casualties|corpse|funeral|mugshot|gravestone|refugee\s+camp|earthquake\s+damage|flood\s+victims|war\s+crimes)\b/i;
 
 const DISALLOWED_MIME_REGEX = /(svg|pdf|tiff|webp-lossless-diagram|ogg|webm|mp4)/i;
+
+const SAFE_HTTPS_UPGRADE_HOSTS = new Set([
+  "upload.wikimedia.org",
+  "thumb.wikimedia.org",
+  "commons.wikimedia.org",
+  "images.unsplash.com",
+  "images.pexels.com",
+]);
+
+/**
+ * Normalizes an image URL to HTTPS for production safety.
+ * Upgrades known HTTPS-capable media CDNs from http:// to https://,
+ * rejects insecure http:// URLs, unsafe schemes, malformed/whitespace URLs,
+ * and known broken hotlink-blocked proxy endpoints (e.g. api.openverse.org /thumb/).
+ */
+export function normalizeHttpsImageUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s<>"'`\u0000-\u001F\u007F]/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const hostLower = parsed.hostname.toLowerCase();
+    if (!hostLower || !hostLower.includes(".")) return null;
+
+    // Openverse's /v1/images/.../thumb/ proxy returns HTTP 403 HTML to browsers
+    if (hostLower === "api.openverse.org" && /\/thumb\/?$/i.test(parsed.pathname)) {
+      return null;
+    }
+
+    if (parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    if (parsed.protocol === "http:" && SAFE_HTTPS_UPGRADE_HOSTS.has(hostLower)) {
+      parsed.protocol = "https:";
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function classifyImageMatchQuality(
+  relevanceScore: number,
+  hasDirectNameEvidence: boolean
+): ImageMatchQuality {
+  if (hasDirectNameEvidence && relevanceScore >= 75) return "exact";
+  if (relevanceScore >= 50) return "hierarchical";
+  return "category_context";
+}
 
 const STOP_WORDS = new Set([
   "the",
@@ -62,16 +124,22 @@ export function getPlaceIdentityTokens(query: DestinationImageQuery): string[] {
 
 export function isValidPhotographicAsset(params: {
   title?: string;
+  description?: string;
   url?: string;
   mime?: string;
   width?: number;
   height?: number;
 }): boolean {
-  const { title = "", url = "", mime = "", width, height } = params;
-  if (!url || !url.startsWith("http")) return false;
+  const { title = "", description = "", url = "", mime = "", width, height } = params;
+  const safeUrl = normalizeHttpsImageUrl(url);
+  if (!safeUrl) return false;
   if (DISALLOWED_MIME_REGEX.test(mime)) return false;
-  if (/\.(svg|pdf|tif|tiff)(?:$|\?)/i.test(url)) return false;
-  if (DISALLOWED_FILENAME_REGEX.test(title) || DISALLOWED_FILENAME_REGEX.test(url)) {
+  if (/\.(svg|pdf|tif|tiff|html?|php|asp)(?:$|\?)/i.test(safeUrl)) return false;
+  if (DISALLOWED_FILENAME_REGEX.test(title) || DISALLOWED_FILENAME_REGEX.test(safeUrl)) {
+    return false;
+  }
+  const combinedText = `${title} ${description}`;
+  if (DISALLOWED_CONTENT_TITLE_REGEX.test(combinedText) || DISALLOWED_TRAVEL_SUBJECT_REGEX.test(combinedText)) {
     return false;
   }
   if (typeof width === "number" && width > 0 && width < 220) return false;
@@ -96,6 +164,17 @@ export function hasStrongDestinationEvidence(
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
+
+  // Guard ambiguous place names (e.g. Goa, India vs Goa, Camarines Sur, Philippines)
+  const lowerPlaceName = query.placeName.trim().toLowerCase();
+  const lowerQueryCountry = (query.country || "").trim().toLowerCase();
+  if (
+    lowerPlaceName === "goa" &&
+    lowerQueryCountry !== "philippines" &&
+    /\b(munisipyo|camarines|bicol|philippines|dagestan|botswana)\b/.test(haystack)
+  ) {
+    return false;
+  }
 
   // 1. Direct compound check (e.g. "muthyalamaduvu" in haystack when placeName is "Muthyala Maduvu")
   const collapsedPlace = query.placeName.toLowerCase().replace(/[^a-z0-9]/g, "");

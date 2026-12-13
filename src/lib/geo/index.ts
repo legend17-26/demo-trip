@@ -83,7 +83,7 @@ export async function searchGlobalPlacesAutocomplete(
   });
   const normalizedQ = options.query.trim().toLowerCase();
   const limit = Math.min(8, Math.max(1, options.limit || 8));
-  const cacheKey = `autocomplete:v2:${primaryProvider.name}:${normalizedQ}:${options.countryCode || ""}:${parsed.worldwide ? "global" : "pref"}:${limit}`;
+  const cacheKey = `autocomplete:v3:${primaryProvider.name}:${normalizedQ}:${options.countryCode || ""}:${parsed.worldwide ? "global" : "pref"}:${limit}`;
 
   if (primaryProvider.cacheable) {
     const hit = geoResponseCache.get(cacheKey) as AutocompletePlaceDto[] | null;

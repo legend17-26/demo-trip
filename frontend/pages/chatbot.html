@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Travel Concierge — TripPlanner</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
     <link rel="stylesheet" href="css/style.css">
     <style>
         .chatbot-workspace {
@@ -147,15 +150,20 @@
 
         .chat-text-input {
             flex: 1;
-            padding: 0.92rem 1.35rem;
+            padding: 0.78rem 1.35rem;
             border: 1px solid var(--border-strong);
-            border-radius: 999px;
+            border-radius: 24px;
             font-family: inherit;
             font-size: 0.94rem;
+            line-height: 1.45;
             outline: none;
             box-shadow: var(--shadow-xs);
             transition: var(--transition-smooth);
             min-width: 0;
+            min-height: 48px;
+            max-height: 140px;
+            resize: none;
+            overflow-y: auto;
         }
 
         .chat-text-input:focus {
@@ -279,7 +287,7 @@
 
             <footer class="chat-input-dock">
                 <form id="chat-input-form" class="input-form-wrapper" onsubmit="handleUserMessageSubmit(event)" novalidate>
-                    <input type="text" id="chat-message-field" class="chat-text-input" placeholder="Ask about destinations, daily budgets, best neighborhoods..." maxlength="1000" autocomplete="off" required>
+                    <textarea rows="1" id="chat-message-field" class="chat-text-input" placeholder="Ask about destinations, daily budgets, best neighborhoods... (Shift+Enter for new line)" maxlength="1000" autocomplete="off" aria-label="Ask Travel Concierge" required></textarea>
                     <button type="submit" class="btn-send-msg" aria-label="Send message">➔</button>
                 </form>
                 <div id="chat-input-feedback" class="tp-assistant-input-hint" role="status" aria-live="polite"></div>

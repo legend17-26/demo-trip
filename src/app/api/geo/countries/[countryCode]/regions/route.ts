@@ -29,12 +29,16 @@ export async function GET(
         ? getCitiesForHierarchy({ countryCode: country.isoCode, limit: 50 }).items
         : [];
 
-    return jsonSuccess({
-      country,
-      totalRegions: regions.length,
-      regions,
-      directCities,
-    });
+    return jsonSuccess(
+      {
+        country,
+        totalRegions: regions.length,
+        regions,
+        directCities,
+      },
+      200,
+      { "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800" }
+    );
   } catch (err) {
     return handleApiError(err);
   }
