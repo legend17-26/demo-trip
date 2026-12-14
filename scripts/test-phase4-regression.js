@@ -1004,6 +1004,160 @@ async function run() {
     "[19] Navigation URL builders preserve destination query parameters & coordinates while blocking open redirects"
   );
 
+  // -------------------------------------------------------------------------
+  // 20–22. Phase 4.8: Gemini Model Fallback, Disaster Photo Rejection & Hotel Rep Fallback
+  // -------------------------------------------------------------------------
+  console.log("\n── Phase 4.8: Gemini Model Fallback & Global Representative Image Reliability ──");
+
+  // Test 20: Gemini automatically falls back from unavailable primary model to next supported Flash model,
+  // but NEVER retries on invalid API key (400 API_KEY_INVALID / 401 / 403)
+  const attemptedModels = [];
+  const fallbackReply = await geminiMod.generateTravelChatReply(
+    { message: "What are the top attractions to visit in Mysuru?" },
+    {
+      env: { GEMINI_API_KEY: "test-valid-key-placeholder-12345", GEMINI_MODEL: "gemini-legacy-404" },
+      clientFactory: () => ({
+        models: {
+          generateContent: async ({ model }) => {
+            attemptedModels.push(model);
+            if (model === "gemini-legacy-404") {
+              const e = new Error("models/gemini-legacy-404 is not found for API version v1beta");
+              e.status = 404;
+              throw e;
+            }
+            return { text: "Visit Mysore Palace, Chamundi Hill, and Brindavan Gardens." };
+          },
+        },
+      }),
+    }
+  );
+  let invalidKeyAttempts = 0;
+  let invalidKeyStatus = null;
+  try {
+    await geminiMod.generateTravelChatReply(
+      { message: "Hello" },
+      {
+        env: { GEMINI_API_KEY: "test-bad-key-12345" },
+        clientFactory: () => ({
+          models: {
+            generateContent: async () => {
+              invalidKeyAttempts++;
+              const e = new Error('{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}');
+              e.status = 400;
+              throw e;
+            },
+          },
+        }),
+      }
+    );
+  } catch (err) {
+    invalidKeyStatus = err.statusCode;
+  }
+  assert(
+    attemptedModels.length === 2 &&
+      attemptedModels[0] === "gemini-legacy-404" &&
+      attemptedModels[1] === "gemini-2.5-flash" &&
+      fallbackReply.model === "gemini-2.5-flash" &&
+      fallbackReply.reply.includes("Mysore Palace") &&
+      invalidKeyAttempts === 1 &&
+      invalidKeyStatus === 503,
+    "[20] Gemini falls back cleanly on 404 model unavailability and halts immediately (503) on invalid API key"
+  );
+
+  // Test 21: War/disaster/9-11 photos are rejected globally by DISALLOWED_TRAVEL_SUBJECT_REGEX
+  const sep14Rejected = imageRelMod.DISALLOWED_TRAVEL_SUBJECT_REGEX.test("September 14, 2001");
+  const wtcCollapseRejected = imageRelMod.DISALLOWED_TRAVEL_SUBJECT_REGEX.test("World Trade Center collapse");
+  const cleanSkylineAllowed = !imageRelMod.DISALLOWED_TRAVEL_SUBJECT_REGEX.test("Manhattan skyline at sunset, New York");
+  assert(
+    sep14Rejected && wtcCollapseRejected && cleanSkylineAllowed,
+    "[21] War, disaster, and 9/11 images are rejected while clean city landmark photos pass"
+  );
+
+  // Test 22: Representative destination photo renders honest label and 1-step onerror fallback never loops
+  const repCheck = (() => {
+    const createNode = (tag) => {
+      const node = {
+        tagName: tag.toUpperCase(),
+        className: "",
+        style: { cssText: "" },
+        dataset: {},
+        children: [],
+        textContent: "",
+        src: "",
+        alt: "",
+        onerror: null,
+        onload: null,
+        classList: { add() {}, remove() {}, toggle() {} },
+        setAttribute() {},
+        addEventListener() {},
+        appendChild(c) { this.children.push(c); return c; },
+      };
+      Object.defineProperty(node, "innerHTML", {
+        get() { return ""; },
+        set(v) { if (v === "") this.children = []; },
+      });
+      return node;
+    };
+    const sandbox = {
+      window: {
+        location: { search: "", pathname: "/recommendations.html", href: "http://localhost:3000/recommendations.html" },
+        TripUI: {
+          isValidCoordinate: (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0),
+          syncNavbarSession() {},
+        },
+      },
+      document: {
+        createElement: createNode,
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+      },
+      URL,
+      URLSearchParams,
+      console,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(PUBLIC_DIR, "js/recommendations.js"), "utf8"), sandbox);
+    const vp = createNode("div");
+    const repHotel = makeTestHotel({
+      osmId: 201,
+      name: "Shinjuku Grand Stay",
+      lat: 35.69,
+      lng: 139.70,
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/22/Tokyo_Skyline.jpg/960px-Tokyo_Skyline.jpg",
+    });
+    repHotel.imageIsRepresentative = true;
+    repHotel.imageRepresentativeLabel = "Representative view of Tokyo";
+    repHotel.imageAttribution = "Wikimedia Commons";
+    sandbox.renderHotelCards(vp, [repHotel], "Tokyo", { latitude: 35.6895, longitude: 139.69171, placeName: "Tokyo" });
+    const repCard = vp.children[0];
+    const repMedia = repCard?.children?.[0];
+    const repImg = repMedia?.children?.find((c) => c.tagName === "IMG");
+    const repCredit = repMedia?.children?.find((c) => c.className === "hotel-img-credit");
+    const initialAlt = repImg?.alt || "";
+    const initialCredit = repCredit?.textContent || "";
+    repImg?.onerror?.();
+    const afterFirstErrSrc = repImg?.src || "";
+    repImg?.onerror?.();
+    return {
+      initialAlt,
+      initialCredit,
+      afterFirstErrSrc,
+      clearedHandler: repImg?.onerror === null,
+      fellBackToPlaceholder: Boolean(repMedia?.children?.some((c) => c.className === "hotel-img-placeholder")),
+    };
+  })();
+  assert(
+    repCheck.initialAlt.includes("Representative view of Tokyo") &&
+      repCheck.initialCredit.includes("Representative view of Tokyo") &&
+      repCheck.afterFirstErrSrc === "images/hero-slides/fallback.jpg" &&
+      repCheck.clearedHandler &&
+      repCheck.fellBackToPlaceholder,
+    "[22] Representative destination hotel preview labels honestly and 1-step onerror fallback never loops"
+  );
+
   console.log(`\n========================================================================`);
   console.log(`   PHASE 4 REGRESSION SUMMARY: ${passed} passed, ${failed} failed`);
   console.log(`========================================================================\n`);

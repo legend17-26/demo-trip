@@ -11,7 +11,7 @@ const DISALLOWED_CONTENT_TITLE_REGEX =
   /\b(nsfw|porn|nude|naked|sexy|bitch|fuck|shit|xxx|hentai|erotic)\b/i;
 
 export const DISALLOWED_TRAVEL_SUBJECT_REGEX =
-  /\b(fc|football\s+club|cricket\s+team|hockey\s+team|basketball\s+team|vs\.?|versus|open\s+training|training\s+session|players\s+(?:await|gather|celebrate)|goalkeeper|kickoff|premier\s+league|super\s+league|famine|starvation|riot|protest|demonstration|massacre|casualties|corpse|funeral|mugshot|gravestone|refugee\s+camp|earthquake\s+damage|flood\s+victims|war\s+crimes)\b/i;
+  /\b(fc|football\s+club|cricket\s+team|hockey\s+team|basketball\s+team|vs\.?|versus|open\s+training|training\s+session|players\s+(?:await|gather|celebrate)|goalkeeper|kickoff|premier\s+league|super\s+league|famine|starvation|riot|protest|demonstration|massacre|casualties|corpse|funeral|mugshot|gravestone|refugee\s+camp|earthquake\s+damage|flood\s+victims|war\s+crimes|september\s+(?:11|12|13|14),?\s*2001|9\/11|ground\s+zero\s+rubble|world\s+trade\s+center\s+(?:attack|collapse|rubble)|terrorist\s+attack|bombing|airstrike|plane\s+crash|wildfire\s+damage|tsunami\s+damage|disaster\s+zone)\b/i;
 
 const DISALLOWED_MIME_REGEX = /(svg|pdf|tiff|webp-lossless-diagram|ogg|webm|mp4)/i;
 

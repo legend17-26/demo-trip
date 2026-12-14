@@ -317,13 +317,19 @@ export async function POST(req: NextRequest) {
           route: "/api/chat",
           failureCategory: err.code,
           statusCode: err.statusCode,
+          upstreamStatus: err.upstreamStatus ?? null,
+          upstreamReason: err.upstreamReason ?? null,
+          modelAttempted: err.modelAttempted ?? null,
         })
       );
       return jsonError(
         err.message,
         err.code,
         err.statusCode,
-        { retryable: err.retryable },
+        {
+          retryable: err.retryable,
+          ...(err.upstreamReason ? { reason: err.upstreamReason } : {}),
+        },
         {
           "Cache-Control": "no-store, no-cache, must-revalidate",
           "X-Request-Id": requestId,

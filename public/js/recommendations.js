@@ -773,8 +773,11 @@ function renderHotelCards(viewport, hotels, centerName, searchCenter = null) {
 
         if (hotel.imageUrl && isSafeExternalHttpUrl(hotel.imageUrl) && /^https:\/\//i.test(hotel.imageUrl)) {
             media.classList.add('is-loading');
+            const isRep = Boolean(hotel.imageIsRepresentative);
             const img = document.createElement('img');
-            img.alt = hotel.name;
+            img.alt = isRep
+                ? (hotel.imageRepresentativeLabel || `Representative destination view near ${hotel.name}`)
+                : hotel.name;
             img.className = 'deal-img-frame';
             img.width = 640;
             img.height = 390;
@@ -785,6 +788,12 @@ function renderHotelCards(viewport, hotels, centerName, searchCenter = null) {
                 media.classList.remove('is-loading');
             };
             img.onerror = () => {
+                if (img.dataset.fallbackStage !== 'local') {
+                    img.dataset.fallbackStage = 'local';
+                    img.src = 'images/hero-slides/fallback.jpg';
+                    return;
+                }
+                img.onerror = null;
                 media.classList.remove('is-loading');
                 media.innerHTML = '';
                 media.appendChild(createHotelPlaceholderNode(hotel.categoryLabel || 'Accommodation'));
@@ -796,7 +805,14 @@ function renderHotelCards(viewport, hotels, centerName, searchCenter = null) {
             img.src = hotel.imageUrl;
             media.appendChild(img);
 
-            if (hotel.imageAttribution) {
+            if (isRep) {
+                const credit = document.createElement('span');
+                credit.className = 'hotel-img-credit';
+                credit.textContent = hotel.imageRepresentativeLabel
+                    ? `${hotel.imageRepresentativeLabel}${hotel.imageAttribution ? ` · ${hotel.imageAttribution}` : ''}`
+                    : `Representative destination view${hotel.imageAttribution ? ` · ${hotel.imageAttribution}` : ''}`;
+                media.appendChild(credit);
+            } else if (hotel.imageAttribution) {
                 const credit = document.createElement('span');
                 credit.className = 'hotel-img-credit';
                 credit.textContent = `Photo: ${hotel.imageAttribution}`;
@@ -1220,12 +1236,20 @@ function compileMarketplaceGridDisplay(typeKey) {
         mediaWrap.className = 'deal-media-wrap';
 
         const img = document.createElement('img');
-        img.alt = dealItem.title;
+        img.alt = `Representative destination preview for ${dealItem.title}`;
         img.className = 'deal-img-frame';
+        img.width = 640;
+        img.height = 390;
         img.loading = 'lazy';
         img.decoding = 'async';
         img.referrerPolicy = 'no-referrer';
         img.onerror = () => {
+            if (img.dataset.fallbackTried !== '1') {
+                img.dataset.fallbackTried = '1';
+                img.src = 'images/hero-slides/fallback.jpg';
+                return;
+            }
+            img.onerror = null;
             if (window.TripUI?.createSafeImageFallbackNode) {
                 img.replaceWith(window.TripUI.createSafeImageFallbackNode(`${dealItem.title} — photo unavailable`));
             }

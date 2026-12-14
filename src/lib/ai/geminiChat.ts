@@ -2,6 +2,11 @@ import { GoogleGenAI } from "@google/genai";
 import type { ChatHistoryItem } from "@/lib/validation/chatSchemas";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const FALLBACK_GEMINI_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+] as const;
 export const MAX_CONTEXT_MESSAGES = 10;
 export const GEMINI_TIMEOUT_MS = 25_000;
 
@@ -25,18 +30,25 @@ export class GeminiChatError extends Error {
   code: string;
   statusCode: number;
   retryable: boolean;
+  upstreamStatus?: number;
+  upstreamReason?: string;
+  modelAttempted?: string;
 
   constructor(
     message: string,
     code = "GEMINI_UNAVAILABLE",
     statusCode = 502,
-    retryable = true
+    retryable = true,
+    meta?: { upstreamStatus?: number; upstreamReason?: string; modelAttempted?: string }
   ) {
     super(message);
     this.name = "GeminiChatError";
     this.code = code;
     this.statusCode = statusCode;
     this.retryable = retryable;
+    this.upstreamStatus = meta?.upstreamStatus;
+    this.upstreamReason = meta?.upstreamReason;
+    this.modelAttempted = meta?.modelAttempted;
   }
 }
 
@@ -84,6 +96,14 @@ export function resolveGeminiModel(
     return configured;
   }
   return DEFAULT_GEMINI_MODEL;
+}
+
+export function resolveGeminiModelCandidates(
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const primary = resolveGeminiModel(env);
+  const candidates = [primary, ...FALLBACK_GEMINI_MODELS];
+  return Array.from(new Set(candidates));
 }
 
 /**
@@ -192,6 +212,7 @@ export interface GeminiClientLike {
         systemInstruction?: string;
         temperature?: number;
         maxOutputTokens?: number;
+        thinkingConfig?: { thinkingBudget?: number };
       };
     }) => Promise<GeminiRawResponseLike>;
   };
@@ -229,8 +250,34 @@ export interface GenerateTravelChatDeps {
   timeoutMs?: number;
 }
 
-function classifyGeminiProviderError(err: unknown): GeminiChatError {
-  if (err instanceof GeminiChatError) return err;
+function extractSafeUpstreamReason(rawMsg: string): string | undefined {
+  if (!rawMsg) return undefined;
+  try {
+    const parsed = JSON.parse(rawMsg);
+    const errNode = parsed?.error;
+    if (errNode && typeof errNode === "object") {
+      const statusStr = typeof errNode.status === "string" ? errNode.status : "";
+      const detailReason = Array.isArray(errNode.details)
+        ? errNode.details.find((d: { reason?: string }) => typeof d?.reason === "string")?.reason
+        : "";
+      return detailReason || statusStr || undefined;
+    }
+  } catch {
+    // Plain string error message
+  }
+  if (/api[_ ]key[_ ]invalid|api key not valid/i.test(rawMsg)) return "API_KEY_INVALID";
+  if (/not found|not supported for generatecontent/i.test(rawMsg)) return "MODEL_NOT_FOUND";
+  if (/resource_exhausted|quota/i.test(rawMsg)) return "RESOURCE_EXHAUSTED";
+  if (/location is not supported|failed_precondition/i.test(rawMsg)) return "FAILED_PRECONDITION";
+  if (/overloaded|unavailable/i.test(rawMsg)) return "SERVICE_UNAVAILABLE";
+  return undefined;
+}
+
+function classifyGeminiProviderError(err: unknown, modelAttempted?: string): GeminiChatError {
+  if (err instanceof GeminiChatError) {
+    if (modelAttempted && !err.modelAttempted) err.modelAttempted = modelAttempted;
+    return err;
+  }
 
   const errObj =
     err && typeof err === "object"
@@ -244,6 +291,8 @@ function classifyGeminiProviderError(err: unknown): GeminiChatError {
         : undefined;
   const rawMsg = typeof errObj.message === "string" ? errObj.message : "";
   const lower = rawMsg.toLowerCase();
+  const upstreamReason = extractSafeUpstreamReason(rawMsg);
+  const meta = { upstreamStatus: status, upstreamReason, modelAttempted };
 
   if (
     status === 429 ||
@@ -255,7 +304,8 @@ function classifyGeminiProviderError(err: unknown): GeminiChatError {
       "The AI Travel Assistant is receiving high traffic right now. Please wait a moment and try again.",
       "GEMINI_RATE_LIMITED",
       429,
-      true
+      true,
+      meta
     );
   }
 
@@ -268,7 +318,8 @@ function classifyGeminiProviderError(err: unknown): GeminiChatError {
       "The AI Travel Assistant took too long to respond. Please try again.",
       "GEMINI_TIMEOUT",
       504,
-      true
+      true,
+      meta
     );
   }
 
@@ -276,14 +327,45 @@ function classifyGeminiProviderError(err: unknown): GeminiChatError {
     status === 401 ||
     status === 403 ||
     lower.includes("api key not valid") ||
+    lower.includes("api_key_invalid") ||
+    lower.includes("api key expired") ||
     lower.includes("permission_denied") ||
     lower.includes("unauthenticated")
   ) {
     return new GeminiChatError(
-      "The AI Travel Assistant is temporarily unavailable. Please try again later.",
+      "The AI Travel Assistant is temporarily unavailable due to an API configuration issue. Please try again later.",
       "GEMINI_UNAVAILABLE",
       503,
-      false
+      false,
+      meta
+    );
+  }
+
+  if (
+    status === 400 &&
+    (lower.includes("location is not supported") || lower.includes("failed_precondition"))
+  ) {
+    return new GeminiChatError(
+      "The AI Travel Assistant is not available in this server region right now. Please try again later.",
+      "GEMINI_UNAVAILABLE",
+      503,
+      false,
+      meta
+    );
+  }
+
+  if (
+    status === 404 ||
+    lower.includes("is not found for api version") ||
+    lower.includes("not supported for generatecontent") ||
+    upstreamReason === "MODEL_NOT_FOUND"
+  ) {
+    return new GeminiChatError(
+      "The AI Travel Assistant model is currently unavailable. Please try again shortly.",
+      "GEMINI_MODEL_UNAVAILABLE",
+      502,
+      true,
+      meta
     );
   }
 
@@ -291,13 +373,27 @@ function classifyGeminiProviderError(err: unknown): GeminiChatError {
     "The AI Travel Assistant could not complete your request right now. Please try again.",
     "GEMINI_UNAVAILABLE",
     502,
-    true
+    true,
+    meta
   );
+}
+
+function shouldFallbackToNextModel(classified: GeminiChatError): boolean {
+  if (classified.code === "GEMINI_MODEL_UNAVAILABLE") return true;
+  if (classified.code === "GEMINI_EMPTY_RESPONSE") return true;
+  if (classified.upstreamStatus === 404 || classified.upstreamStatus === 500 || classified.upstreamStatus === 503) {
+    return true;
+  }
+  if (classified.upstreamReason === "SERVICE_UNAVAILABLE" || classified.upstreamReason === "MODEL_NOT_FOUND") {
+    return true;
+  }
+  return false;
 }
 
 /**
  * Generates a travel-focused response from Google Gemini using the official @google/genai SDK.
  * Runs exclusively on the server and reads credentials only from process.env.GEMINI_API_KEY.
+ * Automatically falls back across supported Flash models if a configured model is unavailable or overloaded.
  */
 export async function generateTravelChatReply(
   input: { message: string; history?: ChatHistoryItem[]; travelContext?: string | null },
@@ -315,7 +411,7 @@ export async function generateTravelChatReply(
     );
   }
 
-  const model = resolveGeminiModel(env);
+  const candidateModels = resolveGeminiModelCandidates(env);
   const contents = buildGeminiContents(input.message, input.history || []);
   const timeoutMs = deps.timeoutMs ?? GEMINI_TIMEOUT_MS;
   const cleanTravelContext =
@@ -328,52 +424,100 @@ export async function generateTravelChatReply(
     ? deps.clientFactory(apiKey)
     : new GoogleGenAI({ apiKey });
 
-  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  const deadline = Date.now() + timeoutMs;
+  let lastError: GeminiChatError | null = null;
 
-  try {
-    const responsePromise = client.models.generateContent({
-      model,
-      contents,
-      config: {
-        systemInstruction,
-        temperature: 0.7,
-        maxOutputTokens: 900,
-      },
-    });
-
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutHandle = setTimeout(() => {
-        reject(
-          new GeminiChatError(
-            "The AI Travel Assistant took too long to respond. Please try again.",
-            "GEMINI_TIMEOUT",
-            504,
-            true
-          )
-        );
-      }, timeoutMs);
-    });
-
-    const result = await Promise.race([responsePromise, timeoutPromise]);
-    const replyText = extractGeminiReplyText(result);
-
-    if (!replyText) {
-      throw new GeminiChatError(
-        "I couldn't generate a response for that question. Please try rephrasing your travel query.",
-        "GEMINI_EMPTY_RESPONSE",
-        502,
-        true
+  for (let i = 0; i < candidateModels.length; i++) {
+    const model = candidateModels[i];
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 500) {
+      throw (
+        lastError ||
+        new GeminiChatError(
+          "The AI Travel Assistant took too long to respond. Please try again.",
+          "GEMINI_TIMEOUT",
+          504,
+          true,
+          { modelAttempted: model }
+        )
       );
     }
 
-    return {
-      reply: replyText,
-      model,
-      links: buildContextualLinks(input.message),
-    };
-  } catch (err: unknown) {
-    throw classifyGeminiProviderError(err);
-  } finally {
-    if (timeoutHandle) clearTimeout(timeoutHandle);
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const config: {
+        systemInstruction: string;
+        temperature: number;
+        maxOutputTokens: number;
+        thinkingConfig?: { thinkingBudget: number };
+      } = {
+        systemInstruction,
+        temperature: 0.7,
+        maxOutputTokens: 1200,
+      };
+      // Gemini 2.5 models enable thinking by default, which can consume maxOutputTokens and add latency
+      if (/^gemini-2\.5-/i.test(model)) {
+        config.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      const responsePromise = client.models.generateContent({
+        model,
+        contents,
+        config,
+      });
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          reject(
+            new GeminiChatError(
+              "The AI Travel Assistant took too long to respond. Please try again.",
+              "GEMINI_TIMEOUT",
+              504,
+              true,
+              { modelAttempted: model }
+            )
+          );
+        }, remainingMs);
+      });
+
+      const result = await Promise.race([responsePromise, timeoutPromise]);
+      const replyText = extractGeminiReplyText(result);
+
+      if (!replyText) {
+        throw new GeminiChatError(
+          "I couldn't generate a response for that question. Please try rephrasing your travel query.",
+          "GEMINI_EMPTY_RESPONSE",
+          502,
+          true,
+          { modelAttempted: model }
+        );
+      }
+
+      return {
+        reply: replyText,
+        model,
+        links: buildContextualLinks(input.message),
+      };
+    } catch (err: unknown) {
+      const classified = classifyGeminiProviderError(err, model);
+      lastError = classified;
+      const hasMoreModels = i < candidateModels.length - 1;
+      if (hasMoreModels && shouldFallbackToNextModel(classified)) {
+        continue;
+      }
+      throw classified;
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
   }
+
+  throw (
+    lastError ||
+    new GeminiChatError(
+      "The AI Travel Assistant could not complete your request right now. Please try again.",
+      "GEMINI_UNAVAILABLE",
+      502,
+      true
+    )
+  );
 }

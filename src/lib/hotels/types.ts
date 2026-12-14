@@ -61,6 +61,8 @@ export interface NormalizedHotel {
   imageSource: string | null;
   imageSourceUrl: string | null;
   imageFromOsmTag: boolean;
+  imageIsRepresentative?: boolean;
+  imageRepresentativeLabel?: string | null;
   matchedByName?: boolean;
   source: "openstreetmap-overpass";
   attribution: OsmAttribution;

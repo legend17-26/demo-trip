@@ -21,7 +21,9 @@ import {
 const HOTEL_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes for valid Overpass results
 const HOTEL_STALE_FALLBACK_TTL_MS = 60 * 60 * 1000; // 60 minutes stale fallback during Overpass outages
 const HOTEL_EMPTY_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes for empty results
-const HOTEL_IMAGE_ENRICH_BUDGET_MS = 2500; // Never let slow image lookups stall hotel discovery
+const HOTEL_IMAGE_ENRICH_BUDGET_MS = 3500; // Never let slow image lookups stall hotel discovery
+const CURATED_REPRESENTATIVE_FALLBACK_URL =
+  "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1200&q=80";
 const MAX_CONCURRENT_OVERPASS = 2;
 
 const hotelDiscoveryCache = new GeoTtlCache<HotelDiscoveryResult>(250, HOTEL_CACHE_TTL_MS);
@@ -167,16 +169,76 @@ async function enrichHotelsWithVerifiedImages(
               imageSource: match.source,
               imageSourceUrl: match.sourceUrl,
               imageFromOsmTag: false,
+              imageIsRepresentative: false,
+              imageRepresentativeLabel: null,
             };
           }
         } catch {
-          // Leave imageUrl null so UI displays the clean hotel placeholder
+          // Leave imageUrl null so representative destination fallback can apply cleanly
         }
       })
     );
   }
 
   return enriched;
+}
+
+/**
+ * Applies verified destination photographs as clearly-labeled representative previews
+ * for hotels that lack a verified hotel-specific photograph (Priority 2–4 fallback).
+ * Never claims a destination photo is an actual photograph of the hotel.
+ */
+function applyRepresentativeDestinationImages(
+  hotels: NormalizedHotel[],
+  destinationPhotos: Array<{
+    thumbnailUrl: string;
+    attribution: string;
+    license: string;
+    source: string;
+    sourceUrl: string | null;
+  }>,
+  destinationLabel: string
+): NormalizedHotel[] {
+  if (!hotels.length) return hotels;
+  const cleanLabel = destinationLabel.trim() || "destination";
+  let repIndex = 0;
+
+  return hotels.map((hotel) => {
+    if (hotel.imageUrl) {
+      return {
+        ...hotel,
+        imageIsRepresentative: hotel.imageIsRepresentative ?? false,
+      };
+    }
+
+    if (destinationPhotos.length > 0) {
+      const photo = destinationPhotos[repIndex % destinationPhotos.length];
+      repIndex++;
+      return {
+        ...hotel,
+        imageUrl: photo.thumbnailUrl,
+        imageAttribution: photo.attribution,
+        imageLicense: photo.license,
+        imageSource: photo.source,
+        imageSourceUrl: photo.sourceUrl,
+        imageFromOsmTag: false,
+        imageIsRepresentative: true,
+        imageRepresentativeLabel: `Representative view of ${cleanLabel}`,
+      };
+    }
+
+    return {
+      ...hotel,
+      imageUrl: CURATED_REPRESENTATIVE_FALLBACK_URL,
+      imageAttribution: "Representative travel preview",
+      imageLicense: "Unsplash License",
+      imageSource: "curated-fallback",
+      imageSourceUrl: null,
+      imageFromOsmTag: false,
+      imageIsRepresentative: true,
+      imageRepresentativeLabel: `Representative travel view (${cleanLabel})`,
+    };
+  });
 }
 
 export async function resolveHotelSearchCenter(input: {
@@ -380,20 +442,53 @@ export async function discoverHotelsWithOverpass(
     }
 
     if (enrichImages && hotels.length > 0) {
-      hotels = await Promise.race([
-        enrichHotelsWithVerifiedImages(
-          hotels,
-          {
-            placeName: options.placeName,
-            countryName: options.countryName,
-            countryCode: options.countryCode,
-          },
-          4
-        ),
-        new Promise<NormalizedHotel[]>((resolve) =>
-          setTimeout(() => resolve(hotels), HOTEL_IMAGE_ENRICH_BUDGET_MS)
-        ),
+      const destPlaceName =
+        (options.placeName || hotels[0]?.address?.city || "").trim();
+      const destCountry =
+        (options.countryName || hotels[0]?.address?.country || "").trim();
+
+      const destinationImagesPromise = destPlaceName
+        ? resolveDestinationImages({
+            placeName: destPlaceName,
+            country: destCountry || null,
+            countryCode: options.countryCode || null,
+            category: "city",
+            latitude: options.latitude,
+            longitude: options.longitude,
+            limit: 8,
+          })
+            .then((res) => res.gallery || [])
+            .catch(() => [])
+        : Promise.resolve([]);
+
+      const [hotelEnriched, destGallery] = await Promise.all([
+        Promise.race([
+          enrichHotelsWithVerifiedImages(
+            hotels,
+            {
+              placeName: options.placeName,
+              countryName: options.countryName,
+              countryCode: options.countryCode,
+            },
+            4
+          ),
+          new Promise<NormalizedHotel[]>((resolve) =>
+            setTimeout(() => resolve(hotels), HOTEL_IMAGE_ENRICH_BUDGET_MS)
+          ),
+        ]),
+        Promise.race([
+          destinationImagesPromise,
+          new Promise<never[]>((resolve) =>
+            setTimeout(() => resolve([]), HOTEL_IMAGE_ENRICH_BUDGET_MS)
+          ),
+        ]),
       ]);
+
+      hotels = applyRepresentativeDestinationImages(
+        hotelEnriched,
+        destGallery,
+        destPlaceName || destCountry || "destination"
+      );
     }
 
     const result: HotelDiscoveryResult = {
